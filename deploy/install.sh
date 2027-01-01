@@ -115,7 +115,11 @@ ReadWritePaths=/var/lib/hush
 WantedBy=multi-user.target
 T
 [ -x /usr/local/bin/node ] || sed -i "s#/usr/local/bin/node#$(command -v node)#" /etc/systemd/system/hush.service
-printf '%s {\n\treverse_proxy 127.0.0.1:3000\n}\n' "$DOMAIN" > /etc/caddy/Caddyfile
+# Other sites may live on this server too: keep theirs, and add Hush only if it isn't there yet.
+CF=/etc/caddy/Caddyfile; BLOCK=$(printf '%s {\n\treverse_proxy 127.0.0.1:3000\n}' "$DOMAIN")
+if ! grep -qF "$DOMAIN" "$CF" 2>/dev/null; then
+  if grep -q '/usr/share/caddy' "$CF" 2>/dev/null || [ ! -s "$CF" ]; then printf '%s\n' "$BLOCK" > "$CF"; else cp "$CF" "$CF.before-hush"; printf '\n%s\n' "$BLOCK" >> "$CF"; fi
+fi
 install -m 755 "$APP/deploy/hush" /usr/local/bin/hush
 systemctl daemon-reload; systemctl enable -q hush caddy
 hush build; systemctl restart hush; systemctl restart caddy
