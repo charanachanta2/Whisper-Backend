@@ -1,0 +1,3 @@
+* text=auto
+*.sh text eol=lf
+deploy/hush text eol=lf

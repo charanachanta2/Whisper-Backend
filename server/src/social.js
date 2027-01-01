@@ -1,0 +1,36 @@
+// Who can see whom, and the shapes sent to the app.
+const { S, followingOf, followersOf } = require("./state");
+const thumbOf = url => (url && /^\/avatars\/[^/?]+/.test(url) ? url.replace(/^(\/avatars\/[^/?]+)/, "$1/thumb") : url || null);
+const person = u => ({ id: u.id, username: u.username, name: u.name, avatarUrl: u.avatarUrl || null, avatarThumbUrl: thumbOf(u.avatarUrl) });
+const settingsOf = u => ({ readReceipts: true, showOnline: true, ...(u.settings || {}) });
+const visibilityOf = u => (u.visibility?.mode === "only" ? { mode: "only", ids: u.visibility.ids || [] } : { mode: "everyone", ids: [] });
+const meForClient = u => ({ ...person(u), bio: u.bio || "", settings: settingsOf(u), visibility: visibilityOf(u), canInvite: Boolean(u.canInvite) });
+
+// "Only show this account to": everyone else can't find the person, open their profile or see what they share.
+const canSeeAccount = (viewerId, owner) => owner.id === viewerId || visibilityOf(owner).mode === "everyone" || owner.visibility.ids.includes(viewerId);
+const active = id => { const u = S.users.get(id); return u && u.active !== false ? u : null; };
+const isFollowing = (a, b) => followingOf(a).has(b);
+const connected = (a, b) => isFollowing(a, b) || isFollowing(b, a);
+const friendIds = u => new Set([...followingOf(u), ...followersOf(u)]);
+// "Only share this with": the chosen people, plus anyone mentioned in it.
+function canViewItem(viewerId, item) {
+  if (item.userId === viewerId) return true;
+  const owner = active(item.userId);
+  if (!owner || !isFollowing(viewerId, owner.id) || !canSeeAccount(viewerId, owner)) return false;
+  return !Array.isArray(item.audience) || item.audience.includes(viewerId) || (item.mentions || []).includes(viewerId);
+}
+const withFlags = (me, u) => ({ ...person(u), followedByMe: isFollowing(me, u.id), followsMe: isFollowing(u.id, me) });
+const mentionUsers = item => (item.mentions || []).map(active).filter(Boolean).map(u => ({ id: u.id, username: u.username, name: u.name }));
+const audienceFor = (item, me) => (item.userId === me ? { audience: Array.isArray(item.audience) ? item.audience : null } : {});
+function post(p, me) {
+  const { likes = [], comments = [], audience, ...rest } = p; const a = S.users.get(p.userId);
+  return { ...rest, ...audienceFor(p, me), author: a ? person(a) : { id: p.userId, name: p.userName }, likeCount: likes.length, likedByMe: likes.includes(me), commentCount: comments.length, mentionUsers: mentionUsers(p),
+    comments: comments.slice(-200).map(c => { const u = S.users.get(c.userId); return { id: c.id, text: c.text, createdAt: c.createdAt, author: u ? person(u) : { id: c.userId, name: c.userName } }; }) };
+}
+function viewers(s) { return (s.viewers || []).map(uid => { const u = S.users.get(uid); return u && { ...person(u), viewedAt: s.viewTimes?.[uid] || null }; }).filter(Boolean).reverse(); }
+function story(s, me) {
+  const { viewers: v = [], viewTimes, mediaOwnerId, audience, ...rest } = s; const a = S.users.get(s.userId), mine = s.userId === me;
+  return { ...rest, ...audienceFor(s, me), author: a ? person(a) : { id: s.userId, name: s.userName }, viewedByMe: mine || v.includes(me), ...(mine ? { viewCount: v.length } : {}), mentionUsers: mentionUsers(s),
+    canReshare: !mine && (s.mentions || []).includes(me) && ![...S.stories.values()].some(x => x.userId === me && x.sharedFrom?.storyId === s.id) };
+}
+module.exports = { person, meForClient, settingsOf, visibilityOf, canSeeAccount, active, isFollowing, connected, friendIds, canViewItem, withFlags, post, story, viewers, thumbOf };

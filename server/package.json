@@ -1,0 +1,33 @@
+{
+  "name": "hush-server",
+  "version": "2.0.0",
+  "private": true,
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "admin-link": "node scripts/admin-link.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1200.0",
+    "compression": "^1.8.2",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "mongodb": "^8.0.0",
+    "nodemailer": "^11.4.1",
+    "sharp": "^0.35.6",
+    "socket.io": "^4.8.4",
+    "web-push": "^4.0.0"
+  },
+  "optionalDependencies": {
+    "ffmpeg-static": "^5.3.0"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  }
+}

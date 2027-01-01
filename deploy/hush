@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# sudo hush update | logs | status | admin-link | settings
+set -euo pipefail; cd /opt/hush
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+as() { runuser -u hush -- env HOME=/var/lib/hush npm_config_cache=/var/lib/hush/.npm PATH="$PATH" "$@"; }
+build() { (cd server && as npm ci --omit=dev --ignore-scripts --no-audit --no-fund); (cd web && as npm ci --no-audit --no-fund && as npx vite build --outDir dist.new --emptyOutDir && rm -rf dist.old && { [ ! -d dist ] || mv dist dist.old; } && mv dist.new dist); }
+case "${1:-status}" in
+  build) build;;
+  update) as git -C /opt/hush pull --ff-only; build; systemctl restart hush; echo "Updated.";;
+  logs) journalctl -u hush -n 80 -f;;
+  admin-link) systemd-run --quiet --pipe --wait -p User=hush -p EnvironmentFile=/etc/hush/hush.env -p WorkingDirectory=/opt/hush/server "$(command -v node)" scripts/admin-link.js;;
+  settings) nano /etc/hush/hush.env; systemctl restart hush; echo "Saved and restarted.";;
+  status) systemctl --no-pager --lines=5 status hush; curl -fsS http://127.0.0.1:3000/health; echo;;
+  *) echo "Use: hush update | logs | status | admin-link | settings"; exit 1;;
+esac

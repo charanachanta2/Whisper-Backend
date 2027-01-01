@@ -1,0 +1,94 @@
+import { io } from "socket.io-client";
+// ---- Saved on this device
+export const disk = { get(k, d = null) { try { const v = localStorage.getItem("hush." + k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { v == null ? localStorage.removeItem("hush." + k) : localStorage.setItem("hush." + k, JSON.stringify(v)); } catch {} } };
+const idb = () => new Promise((ok, no) => { const r = indexedDB.open("hush", 1); r.onupgradeneeded = () => r.result.createObjectStore("files"); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+export const files = { async get(k) { const d = await idb(); return new Promise(ok => { const r = d.transaction("files").objectStore("files").get(k); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); }); }, async set(k, v) { const d = await idb(); return new Promise((ok, no) => { const t = d.transaction("files", "readwrite"); t.objectStore("files").put(v, k); t.oncomplete = ok; t.onerror = () => no(t.error); }); } };
+
+// ---- Server
+let token = null, onSignedOut = () => {};
+export const setToken = (t, f) => { token = t; if (f) onSignedOut = f; };
+export async function api(method, path, body, { raw, type, auth = token } = {}) {
+  let r;
+  try { r = await fetch("/api" + path, { method, headers: { ...(auth ? { authorization: `Bearer ${auth}` } : {}), ...(raw ? { "content-type": type } : body ? { "content-type": "application/json" } : {}) }, body: raw || (body ? JSON.stringify(body) : undefined) }); }
+  catch { throw new Error("You're offline. Check your connection and try again."); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { if (r.status === 401 && auth === token && token) onSignedOut(); throw Object.assign(new Error(d.error || "The server didn't answer. Try again in a moment."), { status: r.status }); }
+  return d;
+}
+export const get = p => api("GET", p), post = (p, b) => api("POST", p, b), patch = (p, b) => api("PATCH", p, b), del = p => api("DELETE", p);
+export function upload(blob, onProgress) {
+  return new Promise((ok, no) => {
+    const x = new XMLHttpRequest(); x.open("POST", "/api/upload"); x.setRequestHeader("authorization", `Bearer ${token}`); x.setRequestHeader("content-type", (blob.type || "application/octet-stream").split(";")[0]);
+    x.upload.onprogress = e => e.lengthComputable && onProgress?.(e.loaded / e.total);
+    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch {} x.status < 300 ? ok(d) : no(new Error(d.error || "The upload didn't go through. Try again.")); };
+    x.onerror = () => no(new Error("The upload was interrupted. Try again.")); x.send(blob);
+  });
+}
+export const connect = t => io({ auth: { token: t }, transports: ["websocket", "polling"], reconnectionDelay: 400, reconnectionDelayMax: 4000, timeout: 10000 });
+
+// ---- Photos, videos
+export async function shrink(file, max = 2048) {
+  if (!file.type.startsWith("image/") || file.type === "image/gif") return file;
+  try {
+    const b = await createImageBitmap(file, { imageOrientation: "from-image" }); const k = Math.min(1, max / Math.max(b.width, b.height));
+    if (k === 1 && file.size < 900e3 && /jpeg|png|webp/.test(file.type)) return file;
+    const c = document.createElement("canvas"); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); c.getContext("2d").drawImage(b, 0, 0, c.width, c.height);
+    return (await new Promise(ok => c.toBlob(ok, "image/jpeg", 0.86))) || file;
+  } catch { return file; }
+}
+export const mediaInfo = (file, url) => new Promise(ok => {
+  const done = v => ok({ width: null, height: null, duration: null, ...v }); setTimeout(() => done({}), 5000);
+  if (file.type.startsWith("image/")) { const i = new Image(); i.onload = () => done({ width: i.naturalWidth, height: i.naturalHeight }); i.onerror = () => done({}); i.src = url; }
+  else { const v = document.createElement("video"); v.preload = "metadata"; v.onloadedmetadata = () => done({ width: v.videoWidth, height: v.videoHeight, duration: isFinite(v.duration) ? v.duration : null }); v.onerror = () => done({}); v.src = url; }
+});
+export const pick = (accept, multiple = false) => new Promise(ok => { const i = document.createElement("input"); i.type = "file"; i.accept = accept; i.multiple = multiple; i.onchange = () => ok([...i.files]); i.oncancel = () => ok([]); i.click(); });
+
+// ---- Time
+export const clock = t => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+export const day = t => { const d = new Date(t), n = new Date(), k = Math.round((new Date(n).setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5); return k <= 0 ? "Today" : k === 1 ? "Yesterday" : k < 7 ? d.toLocaleDateString([], { weekday: "long" }) : d.toLocaleDateString([], { day: "numeric", month: "short", ...(d.getFullYear() !== n.getFullYear() ? { year: "numeric" } : {}) }); };
+export const ago = t => { const s = (Date.now() - new Date(t)) / 1000; return s < 60 ? "now" : s < 3600 ? `${s / 60 | 0}m` : s < 86400 ? `${s / 3600 | 0}h` : s < 604800 ? `${s / 86400 | 0}d` : day(t); };
+export const mmss = s => `${Math.floor((s || 0) / 60)}:${String(Math.floor((s || 0) % 60)).padStart(2, "0")}`;
+export const uid = () => crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+
+// ---- Sounds. Made by the app itself, so they're instant and work offline.
+let ctx; const audio = () => { ctx ||= new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state !== "running") ctx.resume().catch(() => {}); return ctx; };
+if (typeof window !== "undefined") ["pointerdown", "keydown"].forEach(e => window.addEventListener(e, () => { try { audio(); } catch {} }, { passive: true }));
+const note = (out, { f, to, at = 0, d = 0.3, g = 0.3, type = "sine" }) => { const c = audio(), t = c.currentTime + at, o = c.createOscillator(), a = c.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); if (to) o.frequency.exponentialRampToValueAtTime(to, t + d * 0.6); a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(g, t + 0.008); a.gain.exponentialRampToValueAtTime(0.0005, t + d); o.connect(a).connect(out); o.start(t); o.stop(t + d + 0.05); return o; };
+export const SOUNDS = {
+  Drop: [{ f: 380, to: 1150, d: 0.16 }, { f: 620, to: 1700, at: 0.09, d: 0.2, g: 0.16 }], Glass: [{ f: 2093, d: 0.7, g: 0.16 }, { f: 3136, d: 0.5, g: 0.08 }, { f: 5274, d: 0.3, g: 0.04 }], Whisper: [{ f: 523, d: 0.5, g: 0.14 }, { f: 784, at: 0.1, d: 0.6, g: 0.12 }],
+  Knock: [{ f: 190, to: 90, d: 0.1, g: 0.6 }, { f: 190, to: 90, at: 0.15, d: 0.1, g: 0.5 }], Chime: [{ f: 880, d: 0.5, g: 0.18 }, { f: 1108, at: 0.08, d: 0.5, g: 0.16 }, { f: 1318, at: 0.16, d: 0.7, g: 0.16 }], Pulse: [{ f: 330, d: 0.12, g: 0.24, type: "triangle" }, { f: 495, at: 0.1, d: 0.2, g: 0.24, type: "triangle" }],
+};
+export const RINGS = { Tide: { len: 2.6, n: [392, 494, 587, 784, 587, 494].map((f, i) => ({ f, at: i * 0.19, d: 0.8, g: 0.2 })) }, Orbit: { len: 2.2, n: [659, 988, 659, 988, 1319].map((f, i) => ({ f, at: i * 0.14, d: 0.5, g: 0.18, type: "triangle" })) }, Signal: { len: 2, n: [[440, 0], [554, 0], [440, 0.5], [554, 0.5]].map(([f, at]) => ({ f, at, d: 0.42, g: 0.16 })) } };
+export const soundPrefs = () => ({ message: "Drop", activity: "Glass", ring: "Tide", volume: 0.8, vibrate: true, ...disk.get("sounds", {}) });
+let custom = {};
+async function sample(kind) { if (custom[kind]) return custom[kind]; const b = await files.get("sound-" + kind); if (!b) return null; try { return (custom[kind] = await audio().decodeAudioData(await b.arrayBuffer())); } catch { return null; } }
+export async function setCustomSound(kind, file) { const buf = await audio().decodeAudioData(await file.arrayBuffer()); if (buf.duration > 30) throw new Error("Choose a sound of 30 seconds or less."); await files.set("sound-" + kind, file); custom[kind] = buf; }
+export function play(kind, { loop = false, name } = {}) {
+  let stopped = false, stop = () => { stopped = true; };
+  (async () => {
+    try {
+      const p = soundPrefs(), pickd = name || p[kind]; if (pickd === "None") return;
+      const c = audio(), out = c.createGain(); out.gain.value = p.volume; out.connect(c.destination);
+      const buf = pickd === "Custom" ? await sample(kind) : null; if (stopped) return;
+      if (buf) { const s = c.createBufferSource(); s.buffer = buf; s.loop = loop; s.connect(out); s.start(); stop = () => { stopped = true; try { s.stop(); } catch {} }; return; }
+      if (kind === "ring") { const r = RINGS[pickd] || RINGS.Tide; const go = () => r.n.forEach(x => note(out, x)); go(); if (loop) { const t = setInterval(go, r.len * 1000); stop = () => { clearInterval(t); out.disconnect(); }; } }
+      else (SOUNDS[pickd] || SOUNDS.Drop).forEach(x => note(out, x));
+    } catch {}
+  })();
+  return () => stop();
+}
+export const buzz = p => { if (soundPrefs().vibrate) try { navigator.vibrate?.(p); } catch {} };
+
+// ---- Notifications when the app is closed
+export const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const key = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+export async function pushOn() {
+  if (!pushSupported()) throw new Error(/iPhone|iPad/.test(navigator.userAgent) ? "On iPhone, add Hush to your Home Screen first (Share, then Add to Home Screen), and open it from there." : "This browser doesn't support notifications.");
+  if ((await Notification.requestPermission()) !== "granted") throw new Error("Notifications are blocked. Allow them for Hush in your browser or phone settings.");
+  const reg = await navigator.serviceWorker.ready, { key: k } = await get("/push/key");
+  const old = await reg.pushManager.getSubscription(); const same = old && btoa(String.fromCharCode(...new Uint8Array(old.options.applicationServerKey || []))) === btoa(String.fromCharCode(...key(k)));
+  if (old && !same) await old.unsubscribe();
+  await post("/push", (same ? old : await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key(k) })).toJSON());
+}
+export async function pushOff() { const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (s) { await post("/push/off", { endpoint: s.endpoint }).catch(() => {}); await s.unsubscribe(); } }
+export const pushState = async () => { if (!pushSupported() || Notification.permission !== "granted") return false; return Boolean(await (await navigator.serviceWorker.ready).pushManager.getSubscription()); };
