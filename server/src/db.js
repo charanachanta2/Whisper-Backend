@@ -14,5 +14,10 @@ async function connect() {
   return database;
 }
 const col = (name) => database.collection(name);
+// Everything in this cluster counts toward its limit, so add up every database we're allowed to see.
+async function size() {
+  let names = [database.databaseName]; try { names = (await client.db("admin").admin().listDatabases({ nameOnly: true })).databases.map(d => d.name).filter(n => !["admin", "local", "config"].includes(n)); } catch (_) { /* not allowed: count our own */ }
+  let sum = 0; for (const n of names) { try { const s = await client.db(n).stats(); sum += s.dataSize + s.indexSize; } catch (e) { if (n === database.databaseName) throw e; } } return sum;
+}
 const close = async () => { if (client) await client.close(); client = database = undefined; };
-module.exports = { connect, col, close };
+module.exports = { connect, col, size, close };

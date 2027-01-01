@@ -51,13 +51,13 @@ async function start() {
   } else app.get("/", (req, res) => res.json({ service: "hush", status: "online" }));
   app.use((err, req, res, next) => {
     if (res.headersSent) return next(err);
-    const status = err.status || err.statusCode || 500; if (status >= 500 && status !== 502 && status !== 503) console.error(err);
+    const status = err.status || err.statusCode || 500; if (status >= 500 && status !== 502 && status !== 503 && status !== 507) console.error(err);
     res.status(status).json({ error: err.type === "entity.too.large" ? "That's too large." : status === 500 ? "Something went wrong on the server. Try again." : err.message });
   });
 
   server.requestTimeout = 10 * 60e3; // large videos on slow connections
   await new Promise((ok, no) => server.once("error", no).listen(config.port, config.host, ok));
-  uploads.videos.resumePending();
+  uploads.videos.resumePending(); require("./space").start();
   console.log(`Hush is running on port ${server.address().port}`);
   invites.sendFirstAdminLink([...state.S.users.values()].some(u => u.canInvite)).catch(e => console.error("[admin] could not email the admin link:", e.message));
   let stopping = false;

@@ -146,6 +146,15 @@ test("posts: replies, comment likes, saving, who liked; sharing only opens for p
   const st = (await call("POST", "/stories", { token: o.token, body: { media: U.photo, duration: 30 } })).story; assert.equal(st.duration, 30); assert.equal((await call("POST", `/stories/${st.id}/like`, { token: v.token, body: { liked: true } })).story.likedByMe, true); await call("POST", `/stories/${st.id}/view`, { token: v.token }); assert.equal((await call("GET", `/stories/${st.id}/viewers`, { token: o.token })).viewers[0].liked, true);
   q = (await call("DELETE", `/posts/${p.id}/comments/${c.id}`, { token: o.token })).post; assert.equal(q.comments.length, 0, "replies go with their comment"); await call("DELETE", `/posts/${p.id}`, { token: o.token }); assert.equal((await call("GET", "/saved", { token: v.token })).posts.length, 0); await until(async () => (await fetch(base + au.url)).status === 404);
 });
+test("storage: only the admin sees it, one warning per level, uploads stop before the disk is full", async () => {
+  const space = require("../src/space"), fake = pct => space._fake(async () => ({ bsize: 4096, blocks: 1e7, bavail: Math.round(1e7 * (1 - pct / 100)) })), mine = async () => (await call("GET", "/activity", { token: U.owner.token })).items.filter(n => n.kind === "storage");
+  try {
+    assert.equal((await call("GET", "/admin/storage", { token: U.asha.token })).status, 403); const r = await call("GET", "/admin/storage", { token: U.owner.token }); assert.equal(r.status, 200, r.error); assert.ok(r.disk.photos > 0 && r.disk.total > r.disk.used && r.messages.used > 0);
+    fake(50); await space.check(); assert.equal((await mine()).length, 0); fake(82); await space.check(); let n = await mine(); assert.equal(n.length, 1); assert.match(n[0].body, /82% full/); assert.equal((await call("GET", "/activity", { token: U.asha.token })).items.filter(x => x.kind === "storage").length, 0);
+    await call("DELETE", "/activity", { token: U.owner.token }); fake(85); await space.check(); assert.equal((await mine()).length, 0, "not told twice"); fake(96); await space.check(); assert.match((await mine())[0].body, /96% full/);
+    fake(99); const up = await call("POST", "/upload", { token: U.asha.token, raw: Buffer.alloc(2000, 1), type: "audio/mpeg" }); assert.equal(up.status, 507); assert.match(up.error, /out of space/); fake(50); assert.equal((await call("POST", "/upload", { token: U.asha.token, raw: Buffer.alloc(2000, 1), type: "audio/mpeg" })).status, 200);
+  } finally { space._fake(); }
+});
 test("30 people in one group, all writing at once", async () => {
   const P = [U.owner]; for (let i = 0; i < 29; i++) { const r = await call("POST", "/invites", { token: U.owner.token, body: { email: `p${i}@example.com` } }); assert.equal(r.status, 200, r.error); P.push(await join(`person${i}`, r.code)); await call("POST", `/people/${P.at(-1).id}/follow`, { token: U.owner.token }); await call("POST", `/people/${U.owner.id}/follow`, { token: P.at(-1).token }); }
   const g = (await call("POST", "/rooms", { token: U.owner.token, body: { name: "Everyone", ids: P.slice(1).map(u => u.id) } })).room; assert.equal(g.members.length, 30);

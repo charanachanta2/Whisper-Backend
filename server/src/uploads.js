@@ -18,6 +18,7 @@ async function receive(req, userId) {
   // Too big: say so before reading it, and drop the connection so the unread rest can't spill into the next request.
   const tooBig = () => { req.res?.set("connection", "close"); return Object.assign(new Error("Videos and files can be up to 30 MB."), { status: 413 }); };
   if (Number(req.headers["content-length"]) > MAX) throw tooBig();
+  try { await require("./space").room(); } catch (e) { req.res?.set("connection", "close"); throw e; }
   const stem = `${Date.now()}-${crypto.randomBytes(12).toString("hex")}`, tmp = path.join(TMP, `${stem}.part`);
   let size = 0;
   const cap = new Transform({ transform(c, _, cb) { size += c.length; cb(size > MAX ? tooBig() : null, c); } });

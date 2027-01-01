@@ -77,6 +77,7 @@ module.exports = function routes(io) {
   }));
 
   // ---- Invitations (the only admin power)
+  r.get("/admin/storage", h(async req => { if (!req.user.canInvite) throw bad("Only the Hush admin can see this.", 403); return require("./space").report(); }));
   r.post("/admin/claim", json, h(async req => { if (!tries("claim" + req.user.id)) throw bad("Too many tries.", 429); if (!(await invites.claim(str(req.body?.token, 100), req.user.id, "admin"))) throw bad("This admin link was already used or has expired.", 403); req.user.canInvite = true; touch("users", req.user); return { user: soc.meForClient(req.user) }; }));
   const mailLimit = A.limiter(60, DAY);
   const inviteView = i => { const u = i.usedBy && S.users.get(i.usedBy); return { id: i._id, email: i.email, createdAt: i.createdAt, expiresAt: i.expiresAt, emailed: Boolean(i.emailedAt), status: i.usedBy ? "joined" : i.expiresAt && i.expiresAt < new Date() ? "expired" : "waiting", user: u ? soc.person(u) : null }; };
