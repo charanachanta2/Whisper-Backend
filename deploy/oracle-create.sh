@@ -24,14 +24,22 @@ SUB=$(one oci network subnet list -c "$C" --vcn-id "$VCN" --display-name hush-pu
 echo "3/4 Login key (stays in this Cloud Shell)"
 mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"; [ -f "$KEY" ] || ssh-keygen -q -t rsa -b 4096 -N "" -C hush -f "$KEY"
 
-echo "4/4 Server: Ubuntu 24.04, 2 OCPUs, 12 GB, 50 GB disk"
+echo "4/4 Server: Ubuntu 24.04, 50 GB disk, Always Free sizes only"
 ID=""; for s in RUNNING PROVISIONING STARTING; do [ -n "$ID" ] || ID=$(one oci compute instance list -c "$C" --display-name hush --lifecycle-state $s --query 'data[0].id'); done
-if [ -z "$ID" ]; then
-  IMG=$(oci compute image list -c "$C" --operating-system "Canonical Ubuntu" --operating-system-version 24.04 --shape VM.Standard.A1.Flex --sort-by TIMECREATED --sort-order DESC --query 'data[0].id' --raw-output)
-  for AD in $(oci iam availability-domain list --query "join(' ', data[].name)" --raw-output | tr -d '"'); do
-    if ID=$(oci compute instance launch -c "$C" --availability-domain "$AD" --display-name hush --shape VM.Standard.A1.Flex --shape-config '{"ocpus":2,"memoryInGBs":12}' --image-id "$IMG" --boot-volume-size-in-gbs 50 --subnet-id "$SUB" --assign-public-ip true --ssh-authorized-keys-file "$KEY.pub" --wait-for-state RUNNING --query data.id --raw-output 2>/tmp/hush.err); then break; fi
+launch() { # shape, ocpus, memory in GB (the last two only for the Arm shape)
+  local shape=$1 img ad cfg=(); [ -z "${2:-}" ] || cfg=(--shape-config "{\"ocpus\":$2,\"memoryInGBs\":$3}")
+  echo "  trying $shape ${2:+$2 OCPU, $3 GB}"
+  img=$(oci compute image list -c "$C" --operating-system "Canonical Ubuntu" --operating-system-version 24.04 --shape "$shape" --sort-by TIMECREATED --sort-order DESC --query 'data[0].id' --raw-output)
+  for ad in $(oci iam availability-domain list --query "join(' ', data[].name)" --raw-output | tr -d '"'); do
+    if ID=$(oci --no-retry compute instance launch -c "$C" --availability-domain "$ad" --display-name hush --shape "$shape" ${cfg[@]+"${cfg[@]}"} --image-id "$img" --boot-volume-size-in-gbs 50 --subnet-id "$SUB" --assign-public-ip true --ssh-authorized-keys-file "$KEY.pub" --wait-for-state RUNNING --query data.id --raw-output 2>/tmp/hush.err); then return 0; fi
     ID=""; grep -oE '"message": "[^"]*"' /tmp/hush.err | tail -1 || tail -3 /tmp/hush.err
   done
+  return 1
+}
+# "bash create.sh micro" uses the small free AMD server, for when the Arm ones are full.
+if [ -z "$ID" ]; then
+  if [ "${1:-}" = micro ]; then launch VM.Standard.E2.1.Micro || true
+  else launch VM.Standard.A1.Flex 2 12 || launch VM.Standard.A1.Flex 1 6 || true; fi
 fi
 [ -n "$ID" ] || { echo "The server could not be created. If it says out of capacity, run this again later."; exit 1; }
 IP=""; for _ in 1 2 3 4 5 6; do IP=$(one oci compute instance list-vnics --instance-id "$ID" --query 'data[0]."public-ip"'); [ -n "$IP" ] && break; sleep 5; done
