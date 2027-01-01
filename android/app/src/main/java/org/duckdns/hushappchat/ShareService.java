@@ -11,6 +11,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.AudioAttributes;
@@ -21,7 +22,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Display;
 import android.view.Surface;
@@ -128,16 +128,18 @@ public class ShareService extends Service {
   private final DisplayManager.DisplayListener turned = new DisplayManager.DisplayListener() {
     @Override public void onDisplayAdded(int id) {}
     @Override public void onDisplayRemoved(int id) {}
-    @Override public void onDisplayChanged(int id) { if (id != Display.DEFAULT_DISPLAY || mirror == null) return; int w = width, h = height; measure(); if (w != width || h != height) { turn(); tune(); } }
+    @Override public void onDisplayChanged(int id) { if (id == Display.DEFAULT_DISPLAY) follow(); }
   };
   // A screen where nothing moves gives no new pictures, and someone who just joined would see nothing. So it's drawn again now and then.
   private long seen;
   private final Runnable refresh = new Runnable() {
     @Override public void run() {
-      if (mirror == null) return; long n = drawn; if (n == seen && !peers.isEmpty()) try { mirror.setSurface(null); mirror.setSurface(canvas); } catch (Exception e) { Log.w(TAG, "refresh", e); }
+      if (mirror == null) return; follow(); long n = drawn; if (n == seen && !peers.isEmpty()) try { mirror.setSurface(null); mirror.setSurface(canvas); } catch (Exception e) { Log.w(TAG, "refresh", e); }
       if (BuildConfig.DEBUG) Log.i(TAG, "drawn " + n + " at " + width + "x" + height); seen = n; main.postDelayed(this, 1500);
     }
   };
+  private void follow() { if (mirror == null) return; int w = width, h = height; measure(); if (w != width || h != height) { turn(); tune(); } }
+  @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); follow(); }
   private void turn() {
     frames.setTextureSize(width, height);
     if (mirror != null && Build.VERSION.SDK_INT >= 31) { mirror.resize(width, height, 320); return; } // newer phones allow only one recording for each answer
@@ -145,8 +147,9 @@ public class ShareService extends Service {
     mirror = projection.createVirtualDisplay("Hush", width, height, 320, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, canvas, null, null);
   }
   private void measure() {
-    DisplayMetrics d = new DisplayMetrics(); getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(d);
-    double k = Math.min(1, LONG_EDGE / (double) Math.max(d.widthPixels, d.heightPixels)); width = Math.max(16, (int) Math.round(d.widthPixels * k / 16) * 16); height = Math.max(16, (int) Math.round(d.heightPixels * k / 16) * 16);
+    // The panel's own size and which way it is turned. (The usual size in pixels is one step behind for a service.)
+    Display d = getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY); int a = d.getMode().getPhysicalWidth(), b = d.getMode().getPhysicalHeight(); boolean side = d.getRotation() == Surface.ROTATION_90 || d.getRotation() == Surface.ROTATION_270; int w = side ? b : a, h = side ? a : b;
+    double k = Math.min(1, LONG_EDGE / (double) Math.max(w, h)); width = Math.max(16, (int) Math.round(w * k / 16) * 16); height = Math.max(16, (int) Math.round(h * k / 16) * 16);
   }
   private void capture(Intent data) throws Exception {
     PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(getApplicationContext()).createInitializationOptions());
