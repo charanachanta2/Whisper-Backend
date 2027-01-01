@@ -17,6 +17,8 @@ ask() { # name, question, [secret], [optional]
   have "$1" && return 0; local v=""
   while :; do
     if [ "${3:-}" = secret ]; then read -rsp "$2: " v </dev/tty; echo; else read -rp "$2: " v </dev/tty; fi
+    # Some browser terminals wrap pasted text in invisible codes: remove those, and spaces at the ends.
+    v=$(printf %s "$v" | sed -E $'s/(\x1b|\\^\\[)?\\[20[01]~//g' | tr -d '\000-\037\177' | sed -E 's/^ +| +$//g; s/~$//')
     [ -n "$v" ] || [ "${4:-}" = optional ] && break; echo "  This one is needed."
   done; save "$1" "$v"; }
 say "Settings (typed secrets stay hidden)"
