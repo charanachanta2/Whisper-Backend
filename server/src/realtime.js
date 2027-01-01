@@ -25,12 +25,13 @@ function start(server) {
     // Same address as the app by default, so no other website can connect.
     cors: config.origins.length ? { origin: config.origins } : undefined, connectionStateRecovery: undefined,
   });
-  io.use((socket, next) => { const u = userFor(socket.handshake.auth?.token); if (!u) return next(new Error("unauthorized")); socket.user = u; next(); });
+  io.use((socket, next) => { const k = socket.handshake.auth?.share; if (k) { const t = party.redeem(k); if (!t) return next(new Error("ended")); socket.user = t.user; socket.share = t.party; return next(); } const u = userFor(socket.handshake.auth?.token); if (!u) return next(new Error("unauthorized")); socket.user = u; next(); });
 
   const friendsOnline = (userId, online) => { if (!rooms.showsOnline(userId)) return; for (const r of roomsOf(userId)) if (r.direct) { const o = rooms.otherIn(r, userId); if (rooms.showsOnline(o)) io.to(`u:${o}`).emit("presence", { roomId: r.id, userId, online }); } };
   const sayInside = (userId, roomId, inside) => { const r = S.rooms.get(roomId); if (!r?.direct) return; const o = rooms.otherIn(r, userId); if (!inside || (rooms.receiptsOn(userId) && rooms.receiptsOn(o))) io.to(`u:${o}`).emit("inside", { roomId, userId, inside }); };
 
   io.on("connection", socket => {
+    if (socket.share) return party.attachShare(io, socket); // the Android app, sharing a screen: nothing else is open to it
     const me = socket.user.id;
     socket.join(`u:${me}`);
     const n = (rooms.online.get(me) || 0) + 1; rooms.online.set(me, n);

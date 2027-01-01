@@ -40,6 +40,8 @@ async function start() {
     if (small) res.type("video/mp4"); else if (name.endsWith(".weba")) res.type("audio/webm");
     res.sendFile(small || path.join(uploads.DIR, name), { maxAge: uploads.videos.isPending(name) ? 0 : "365d", immutable: !uploads.videos.isPending(name) }, e => { if (e && !res.headersSent) res.status(404).end(); });
   });
+  // Lets the Android app show Hush full screen, without an address bar. The fingerprint is public; the key itself isn't here.
+  app.get("/.well-known/assetlinks.json", (req, res) => res.json([{ relation: ["delegate_permission/common.handle_all_urls"], target: { namespace: "android_app", package_name: "org.duckdns.hushappchat", sha256_cert_fingerprints: ["21:0D:6F:D0:41:66:81:B8:17:A9:A8:49:63:AE:74:9C:1B:0C:B4:B1:EE:13:74:79:69:B8:24:AB:AB:DF:6B:59"] } }]));
   app.get("/room-files/:token", require("./party").serve);
   app.use("/api", require("./routes")(io));
 

@@ -150,6 +150,7 @@ module.exports = function routes(io) {
   // ---- Music and streaming rooms (everything live goes through the socket; only files and searches come here)
   const finds = A.limiter(20, 10 * 60e3);
   r.post("/youtube/search", json, h(req => { const q = str(req.body?.q, 100); if (q && !finds("yt" + req.user.id)) throw bad("That's a lot of searches. Wait a few minutes.", 429); return youtube.search(q, req.body?.kind === "music" ? "music" : "stream"); }));
+  r.post("/rooms-share/:id", json, h(req => party.ticket(req.user.id, req.params.id)));
   r.post("/rooms-files/:id", json, h(req => party.begin(req.user.id, req.params.id, req.body || {})));
   r.put("/rooms-files/:up", h(req => party.piece(req, req.user.id, req.params.up)));
   r.delete("/rooms-files/:up", h(req => { party.stop(req.user.id, req.params.up); }));

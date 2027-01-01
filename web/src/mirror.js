@@ -1,9 +1,16 @@
 // Sharing a screen (or just its sound, in a music room) with everyone in the room.
 // The person sharing has one direct connection to each viewer, so the server carries nothing unless two people can't reach each other directly.
-import { S, set, ask, toast } from "./store.js";
+import { S, set, ask, toast } from "./store.js"; import { disk, post } from "./lib.js";
 const MAX = 12, LINE = 9e6; // what one home connection can usually send in total
 let mine = null, room = null, pic = true, ice = [], out = new Map(), into = null, asked = 0, el = null, au = null, off = null;
 export const canShare = () => typeof navigator.mediaDevices?.getDisplayMedia === "function" && !/Android/.test(navigator.userAgent);
+// Inside the Hush Android app, the app itself does the sharing. It opens this page with ?app=1, and the fallback address clears that if the app is gone.
+{ const q = new URLSearchParams(location.search); if (q.has("app")) disk.set("androidApp", Number(q.get("app")) || 0); }
+export const phoneApp = () => /Android/.test(navigator.userAgent) && Boolean(disk.get("androidApp", 0));
+async function throughApp(id, picture) {
+  const r = await post("/rooms-share/" + id).catch(e => { toast(e, true); }); if (!r) return; const q = new URLSearchParams({ t: r.ticket, v: picture ? 1 : 0 });
+  location.href = `intent://share?${q}#Intent;scheme=hushshare;package=org.duckdns.hushappchat;S.browser_fallback_url=${encodeURIComponent(location.origin + "/?app=0")};end`;
+}
 export const sharing = () => Boolean(mine);
 const sig = (to, data) => ask("party:signal", { id: room, to, data });
 const queue = (x, f) => (x.q = (x.q || Promise.resolve()).then(f).catch(e => console.warn("mirror", e)));
@@ -11,7 +18,7 @@ const addIce = async (x, c) => { if (x.pc.remoteDescription) await x.pc.addIceCa
 const flush = async x => { for (const c of x.waiting.splice(0)) await x.pc.addIceCandidate(c).catch(() => {}); };
 
 export async function start(id, picture = true) {
-  if (mine) return; let s; const music = !picture;
+  if (phoneApp()) return throughApp(id, picture); if (mine) return; let s; const music = !picture;
   try { s = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: "monitor", frameRate: { ideal: 30, max: 30 }, width: { max: 1920 }, height: { max: 1080 } }, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, restrictOwnAudio: true }, systemAudio: "include", windowAudio: "system", monitorTypeSurfaces: "include", selfBrowserSurface: "exclude", surfaceSwitching: "include" }); }
   catch (e) { if (e.name !== "NotAllowedError" && e.name !== "AbortError") toast("This device doesn't let Hush share the screen.", true); return; }
   const sound = s.getAudioTracks()[0], view = s.getVideoTracks()[0], drop = () => s.getTracks().forEach(t => t.stop());
@@ -58,7 +65,7 @@ export function signal({ id, from, data }) {
 // Runs while the room is open: asks for the picture when someone shares, and asks again if it got lost.
 export function attach(video, audio) {
   el = video; au = audio; addEventListener("pointerup", retry); const tick = async () => {
-    const p = S().party, m = p?.mirror; if (!m || m.by === S().me?.id && mine) { if (into) { into.pc.close(); into = null; clear(); set({ mirrorOn: false, mirrorTap: false }); } return; }
+    const p = S().party, m = p?.mirror; if (!m || m.by === S().me?.id && (mine || m.native)) { if (into) { into.pc.close(); into = null; clear(); set({ mirrorOn: false, mirrorTap: false }); } return; }
     if (into && (into.from !== m.sid || ["closed", "failed"].includes(into.pc.connectionState))) { into.pc.close(); into = null; asked = 0; } const c = into?.pc.connectionState; if (c === "connected" || Date.now() - asked < 7000) return;
     asked = Date.now(); room = p.id; const r = await ask("party:ice", { id: p.id }); if (!r.ok) return; ice = r.ice; sig(m.sid, { want: true });
   };

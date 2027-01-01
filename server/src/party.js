@@ -5,7 +5,7 @@ const fs = require("fs"), path = require("path"), crypto = require("crypto"), { 
 const config = require("./config"), soc = require("./social"), rooms = require("./rooms"), notify = require("./notify"), youtube = require("./youtube"), { ffmpegPath } = require("./media");
 const calls = require("./calls");
 const DIR = path.join(config.dataDir, "rooms"), MB = 1024 ** 2, CHUNK = 4 * MB, MAX_FILE = (Number(process.env.ROOM_FILE_MB) || 2048) * MB, MAX_ALL = (Number(process.env.ROOM_TOTAL_MB) || 12288) * MB;
-const LEAD = 1200, EMPTY_MS = Number(process.env.ROOM_EMPTY_MS) || 90e3, IDLE_UPLOAD = 30 * 60e3, PLAYED_MS = Number(process.env.ROOM_PLAYED_MS) || 5 * 60e3, FORGOTTEN_MS = 2 * 3600e3, MIRROR_MS = Number(process.env.ROOM_MIRROR_MS) || 5 * 60e3, MAX_LIST = 60;
+const LEAD = 1200, EMPTY_MS = Number(process.env.ROOM_EMPTY_MS) || 90e3, IDLE_UPLOAD = 30 * 60e3, PLAYED_MS = Number(process.env.ROOM_PLAYED_MS) || 5 * 60e3, FORGOTTEN_MS = 2 * 3600e3, MIRROR_MS = Number(process.env.ROOM_MIRROR_MS) || 5 * 60e3, NATIVE_MS = Number(process.env.ROOM_MIRROR_MS) || 30e3, MAX_LIST = 60;
 fs.rmSync(DIR, { recursive: true, force: true }); fs.mkdirSync(DIR, { recursive: true });
 const parties = new Map(), files = new Map(), uploads = new Map(); // files: token -> { path, type, party }
 let io = null;
@@ -43,7 +43,7 @@ function close(p) {
 function leave(p, u, sid, lost) {
   const s = p.people.get(u); if (!s?.delete(sid)) return; if (p.mirror?.sid === sid) {
     // Switching to another app can cut this line while the picture itself still flows between the devices, so it isn't ended at once.
-    const m = p.mirror; if (lost) setTimeout(() => { if (p.mirror === m && parties.has(p.id)) { p.mirror = null; send(p); } }, MIRROR_MS).unref(); else { p.mirror = null; if (s.size) send(p); }
+    const m = p.mirror; if (lost) setTimeout(() => { if (p.mirror === m && parties.has(p.id)) { p.mirror = null; send(p); } }, m.native ? NATIVE_MS : MIRROR_MS).unref(); else { p.mirror = null; if (s.size) send(p); }
   } if (s.size) return; if (!lost) calls.out(io, p.id, u); p.people.delete(u);
   if (!p.people.size) { clearTimeout(p.empty); p.empty = setTimeout(() => !p.people.size && close(p), EMPTY_MS); }
   send(p);
@@ -73,9 +73,10 @@ function attach(server, socket, on) {
   on("party:leave", ({ id }) => { const p = parties.get(String(id)); if (p) { socket.leave(`p:${p.id}`); leave(p, me, socket.id); } });
   // Sharing a screen or its sound: the server only says who is sharing and passes the phones' introductions along.
   on("party:mirror", ({ id, on: want, sound, video }) => {
-    const p = inside(id), m = p.mirror; if (!want) { if (m && (m.by === me || p.owner === me)) { p.mirror = null; send(p); } return; }
+    const p = inside(id), m = p.mirror; if (!want) { if (m && (m.by === me || p.owner === me)) { if (m.native) io.to(m.sid).emit("share:end", { id: p.id }); p.mirror = null; send(p); } return; }
     if (!mayControl(p, me)) throw fail("Only the person who started the room can do that."); if (m && m.by !== me) throw fail(`${soc.active(m.by)?.name.split(" ")[0] || "Someone"} is already sharing.`);
-    if (p.playing) { p.pos = place(p); p.playing = false; p.at = Date.now(); } p.mirror = { by: me, sid: socket.id, sound: Boolean(sound), video: Boolean(video) }; send(p); return { ice: calls.iceServers(me) };
+    if (m?.native) io.to(m.sid).emit("share:end", { id: p.id });
+    hush(p); p.mirror = { by: me, sid: socket.id, sound: Boolean(sound), video: Boolean(video) }; send(p); return { ice: calls.iceServers(me) };
   });
   on("party:ice", ({ id }) => { inside(id); return { ice: calls.iceServers(me) }; });
   on("party:signal", ({ id, to, data }) => {
@@ -116,6 +117,33 @@ function attach(server, socket, on) {
     const m = { id: rid(6), user: soc.person(socket.user), text: t, ts: Date.now() }; p.chat.push(m); if (p.chat.length > 100) p.chat.shift(); io.to(`p:${p.id}`).emit("party:say", { id: p.id, message: m });
   });
   socket.on("disconnect", () => { for (const p of parties.values()) leave(p, me, socket.id, true); });
+}
+
+// ---- The Android app shares the phone's screen by itself, because the web page is paused while other apps are open.
+// The page asks for a ticket and hands it to the app. A ticket opens one room, for sharing only, and dies with the room.
+const tickets = new Map(), TICKET_MS = 3 * 60e3;
+setInterval(() => { for (const [k, t] of tickets) if (!parties.has(t.party) || (!t.used && t.until < Date.now())) tickets.delete(k); }, 60e3).unref();
+const hush = p => { if (p.playing) { p.pos = place(p); p.playing = false; p.at = Date.now(); } };
+function ticket(me, id) {
+  const p = get(id, me); if (!p.people.has(me)) throw fail("Join the room first."); if (!mayControl(p, me)) throw fail("Only the person who started the room can do that.", 403);
+  if (p.mirror && p.mirror.by !== me) throw fail(`${soc.active(p.mirror.by)?.name.split(" ")[0] || "Someone"} is already sharing.`, 409);
+  for (const [k, t] of tickets) if (t.user === me) tickets.delete(k); const k = rid(24); tickets.set(k, { party: p.id, user: me, until: Date.now() + TICKET_MS, used: false }); return { ticket: k };
+}
+function redeem(k) {
+  const t = typeof k === "string" ? tickets.get(k) : null, u = t && soc.active(t.user), p = t && parties.get(t.party);
+  if (!u || !p || !mayJoin(p, t.user) || (!t.used && t.until < Date.now())) return null; t.used = true; return { user: u, party: p.id };
+}
+function attachShare(server, socket) {
+  io = server; const me = socket.user.id, p = parties.get(socket.share); if (!p) return socket.disconnect(true);
+  const on = (ev, fn) => socket.on(ev, (d, cb) => { const ack = typeof cb === "function" ? cb : () => {}; try { ack({ ok: true, ...(fn(d && typeof d === "object" ? d : {}) || {}) }); } catch (e) { if (!e.soft) console.error(`[${ev}]`, e); ack({ ok: false, error: e.soft ? e.message : "That didn't work. Try again." }); } });
+  on("share:start", ({ sound, video }) => {
+    if (!parties.has(p.id) || !mayJoin(p, me)) throw fail("This room has ended."); if (!mayControl(p, me)) throw fail("Only the person who started the room can do that."); const m = p.mirror; if (m && m.by !== me) throw fail("Someone else is already sharing."); if (m?.native && m.sid !== socket.id) io.to(m.sid).emit("share:end", { id: p.id });
+    clearTimeout(p.empty); if (!p.people.has(me)) p.people.set(me, new Set()); p.people.get(me).add(socket.id); socket.join(`p:${p.id}`); hush(p);
+    p.mirror = { by: me, sid: socket.id, sound: Boolean(sound), video: Boolean(video), native: true }; send(p); return { ice: calls.iceServers(me), name: p.name };
+  });
+  on("share:signal", ({ to, data }) => { if (p.mirror?.sid !== socket.id || ![...p.people.values()].some(s => s.has(to))) return; if (JSON.stringify(data || null).length > 200000) throw fail("That didn't work."); io.to(to).emit("party:signal", { id: p.id, from: socket.id, data }); });
+  on("share:stop", () => { leave(p, me, socket.id); });
+  socket.on("disconnect", () => leave(p, me, socket.id, true));
 }
 
 // ---- Files from a phone. They come in small pieces, so a dropped connection only repeats the last piece.
@@ -163,4 +191,4 @@ async function finish(k, u) {
 }
 // A player can't send a sign-in with its request, so each file has a long random address that stops working when the room ends.
 function serve(req, res) { const f = files.get(String(req.params.token)); if (!f) return res.status(404).end(); res.type(f.type); res.sendFile(f.path, { cacheControl: false, headers: { "Cache-Control": "private, no-store" } }, e => { if (e && !res.headersSent) res.status(404).end(); }); }
-module.exports = { attach, begin, piece, serve, recheck, listFor, stop: (me, k) => { if (uploads.get(k)?.by === me) cancel(k); }, DIR, parties, files };
+module.exports = { ticket, redeem, attachShare, attach, begin, piece, serve, recheck, listFor, stop: (me, k) => { if (uploads.get(k)?.by === me) cancel(k); }, DIR, parties, files };
