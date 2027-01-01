@@ -1,6 +1,6 @@
 // Needs a test MongoDB: TEST_MONGODB_URI=mongodb://127.0.0.1:27017 npm test   (uses a throwaway database)
 const test = require("node:test"), assert = require("node:assert/strict"), os = require("os"), fs = require("fs"), path = require("path"), crypto = require("crypto");
-Object.assign(process.env, { ROOM_EMPTY_MS: "300", ROOM_PLAYED_MS: "400" });
+Object.assign(process.env, { ROOM_EMPTY_MS: "300", ROOM_PLAYED_MS: "400", ROOM_MIRROR_MS: "400" });
 const DB = `hush_test_${process.pid}`;
 Object.assign(process.env, { MONGODB_URI: process.env.TEST_MONGODB_URI || "mongodb://127.0.0.1:27099", MONGODB_DB: DB, ADMIN_SESSION_SECRET: "test-session-secret-123", INVITE_SECRET: "test-invite-secret-123", PORT: "0", HOST: "127.0.0.1", DATA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), "hush-")), SMTP_TEST_JSON: "1", SMTP_USER: "me@example.com", SMTP_PASS: "x", ADMIN_EMAIL: "owner@example.com", TURN_HOST: "turn.example.com", TURN_SECRET: "s", PUBLIC_URL: "https://hush.test" });
 for (const k of Object.keys(process.env)) if (k.startsWith("R2_")) delete process.env[k];
@@ -252,5 +252,6 @@ test("rooms: one person shares a screen at a time, introductions only pass betwe
   assert.ok((await A.ask("party:add", { id, video: "dQw4w9WgXcQ" })).ok); assert.equal(P.parties.get(id).playing, true); assert.equal((await R.ask("party:mirror", { id, on: true })).ok, false);
   const m = await B.ask("party:mirror", { id, on: true, sound: true }); assert.ok(m.ok); assert.ok(m.ice.length); const s = await seen(A, "party", d => d.mirror); assert.equal(s.playing, false); assert.equal(s.mirror.by, U.bala.id); assert.match((await A.ask("party:mirror", { id, on: true })).error, /already sharing/); assert.match((await A.ask("party:act", { id, act: "play" })).error, /sharing/);
   await A.ask("party:signal", { id, to: s.mirror.sid, data: { want: true } }); assert.equal((await seen(B, "party:signal")).from, A.id); await B.ask("party:signal", { id, to: R.id, data: { x: 1 } }); assert.equal((await R.ask("party:signal", { id, to: s.mirror.sid, data: {} })).ok, false); await new Promise(r => setTimeout(r, 50)); assert.ok(!R.got.some(([e]) => e === "party:signal"));
-  B.close(); await seen(A, "party", d => d.rev > s.rev && !d.mirror); await A.ask("party:act", { id, act: "end" }); A.close(); R.close();
+  B.close(); await seen(A, "party", d => d.people.length === 1 && d.mirror); const B2 = await sock(U.bala); await B2.ask("party:join", { id }); assert.ok((await B2.ask("party:mirror", { id, on: true, sound: true, video: true })).ok); await new Promise(r => setTimeout(r, 600)); assert.equal(P.parties.get(id).mirror.sid, B2.id, "coming back carries on");
+  B2.close(); await until(() => !P.parties.get(id).mirror); await A.ask("party:act", { id, act: "end" }); A.close(); R.close();
 });

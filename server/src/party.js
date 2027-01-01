@@ -5,7 +5,7 @@ const fs = require("fs"), path = require("path"), crypto = require("crypto"), { 
 const config = require("./config"), soc = require("./social"), rooms = require("./rooms"), notify = require("./notify"), youtube = require("./youtube"), { ffmpegPath } = require("./media");
 const calls = require("./calls");
 const DIR = path.join(config.dataDir, "rooms"), MB = 1024 ** 2, CHUNK = 4 * MB, MAX_FILE = (Number(process.env.ROOM_FILE_MB) || 2048) * MB, MAX_ALL = (Number(process.env.ROOM_TOTAL_MB) || 12288) * MB;
-const LEAD = 1200, EMPTY_MS = Number(process.env.ROOM_EMPTY_MS) || 90e3, IDLE_UPLOAD = 30 * 60e3, PLAYED_MS = Number(process.env.ROOM_PLAYED_MS) || 5 * 60e3, FORGOTTEN_MS = 2 * 3600e3, MAX_LIST = 60;
+const LEAD = 1200, EMPTY_MS = Number(process.env.ROOM_EMPTY_MS) || 90e3, IDLE_UPLOAD = 30 * 60e3, PLAYED_MS = Number(process.env.ROOM_PLAYED_MS) || 5 * 60e3, FORGOTTEN_MS = 2 * 3600e3, MIRROR_MS = Number(process.env.ROOM_MIRROR_MS) || 5 * 60e3, MAX_LIST = 60;
 fs.rmSync(DIR, { recursive: true, force: true }); fs.mkdirSync(DIR, { recursive: true });
 const parties = new Map(), files = new Map(), uploads = new Map(); // files: token -> { path, type, party }
 let io = null;
@@ -19,7 +19,7 @@ const cur = p => p.list[p.i] || null;
 const place = p => { const d = cur(p)?.duration, t = p.playing ? p.pos + Math.max(0, Date.now() - p.at) / 1000 : p.pos; return d ? Math.min(d, t) : t; };
 const people = p => [...p.people.keys()].map(soc.active).filter(Boolean).map(soc.person);
 const view = p => ({ id: p.id, kind: p.kind, name: p.name, owner: p.owner, open: p.open, people: people(p), list: p.list, cur: cur(p)?.id || null, mirror: p.mirror || null, playing: p.playing, pos: p.pos, at: p.at, rev: p.rev, now: Date.now() });
-const card = p => ({ id: p.id, kind: p.kind, name: p.name, owner: soc.person(soc.active(p.owner) || { id: p.owner, name: "" }), count: p.people.size, people: people(p).slice(0, 4), title: p.mirror ? `${soc.active(p.mirror.by)?.name.split(" ")[0] || "Someone"} is sharing ${p.kind === "music" ? "music" : "their screen"}` : cur(p)?.title || null, playing: p.playing });
+const card = p => ({ id: p.id, kind: p.kind, name: p.name, owner: soc.person(soc.active(p.owner) || { id: p.owner, name: "" }), count: p.people.size, people: people(p).slice(0, 4), title: p.mirror ? `${soc.active(p.mirror.by)?.name.split(" ")[0] || "Someone"} is sharing ${p.mirror.video ? "their screen" : "music"}` : cur(p)?.title || null, playing: p.playing });
 const listFor = u => [...parties.values()].filter(p => mayJoin(p, u)).map(card);
 function send(p) { p.rev++; p.used = Date.now(); plan(p); io?.to(`p:${p.id}`).emit("party", view(p)); lobby(); }
 let lobbyTimer = null;
@@ -41,7 +41,10 @@ function close(p) {
 }
 // A phone that only lost its signal keeps its place in the voice chat for a few seconds (calls.js waits for it).
 function leave(p, u, sid, lost) {
-  const s = p.people.get(u); if (!s?.delete(sid)) return; if (p.mirror?.sid === sid) { p.mirror = null; if (s.size) send(p); } if (s.size) return; if (!lost) calls.out(io, p.id, u); p.people.delete(u);
+  const s = p.people.get(u); if (!s?.delete(sid)) return; if (p.mirror?.sid === sid) {
+    // Switching to another app can cut this line while the picture itself still flows between the devices, so it isn't ended at once.
+    const m = p.mirror; if (lost) setTimeout(() => { if (p.mirror === m && parties.has(p.id)) { p.mirror = null; send(p); } }, MIRROR_MS).unref(); else { p.mirror = null; if (s.size) send(p); }
+  } if (s.size) return; if (!lost) calls.out(io, p.id, u); p.people.delete(u);
   if (!p.people.size) { clearTimeout(p.empty); p.empty = setTimeout(() => !p.people.size && close(p), EMPTY_MS); }
   send(p);
 }
@@ -69,10 +72,10 @@ function attach(server, socket, on) {
   });
   on("party:leave", ({ id }) => { const p = parties.get(String(id)); if (p) { socket.leave(`p:${p.id}`); leave(p, me, socket.id); } });
   // Sharing a screen or its sound: the server only says who is sharing and passes the phones' introductions along.
-  on("party:mirror", ({ id, on: want, sound }) => {
-    const p = inside(id), m = p.mirror; if (!want) { if (m?.sid === socket.id || (m && p.owner === me)) { p.mirror = null; send(p); } return; }
+  on("party:mirror", ({ id, on: want, sound, video }) => {
+    const p = inside(id), m = p.mirror; if (!want) { if (m && (m.by === me || p.owner === me)) { p.mirror = null; send(p); } return; }
     if (!mayControl(p, me)) throw fail("Only the person who started the room can do that."); if (m && m.by !== me) throw fail(`${soc.active(m.by)?.name.split(" ")[0] || "Someone"} is already sharing.`);
-    if (p.playing) { p.pos = place(p); p.playing = false; p.at = Date.now(); } p.mirror = { by: me, sid: socket.id, sound: Boolean(sound) }; send(p); return { ice: calls.iceServers(me) };
+    if (p.playing) { p.pos = place(p); p.playing = false; p.at = Date.now(); } p.mirror = { by: me, sid: socket.id, sound: Boolean(sound), video: Boolean(video) }; send(p); return { ice: calls.iceServers(me) };
   });
   on("party:ice", ({ id }) => { inside(id); return { ice: calls.iceServers(me) }; });
   on("party:signal", ({ id, to, data }) => {
