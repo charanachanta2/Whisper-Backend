@@ -24,6 +24,6 @@ async function check() {
   for (const [k, x, what] of [["disk", d, "Photo and video space"], ["messages", m, "Message space"]]) if (x && admins.length && now[k] > (before[k] || 0)) notify.activity(admins, { kind: "storage", title: "Hush storage", body: `${what} is ${percent(x)}% full. ${size(Math.max(0, x.total - x.used))} left.`, tag: `storage-${k}` });
   if (admins.length && (now.disk !== (before.disk || 0) || now.messages !== (before.messages || 0))) await meta.updateOne({ _id: "space" }, { $set: now }, { upsert: true });
 }
-async function room(local) { if (storage.enabled && !local) return; let d; try { d = await disk(); } catch { return; } if (d.free < KEEP_FREE) throw Object.assign(new Error("Hush is out of space for photos and videos. Please tell the person who runs it."), { status: 507 }); }
+async function room(local, need = 0) { if (storage.enabled && !local) return; let d; try { d = await disk(); } catch { return; } if (d.free - need < KEEP_FREE) throw Object.assign(new Error("Hush is out of space for photos and videos. Please tell the person who runs it."), { status: 507 }); }
 function start() { const go = () => check().catch(e => console.error("[space]", e.message)); setTimeout(go, 20e3).unref(); setInterval(go, 30 * 60e3).unref(); }
 module.exports = { report, check, room, start, _fake: f => { statfs = f || (() => fs.promises.statfs(config.dataDir)); } };

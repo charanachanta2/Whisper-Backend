@@ -42,7 +42,8 @@ const VIDEO_TIMEOUT_MS = 15 * 60 * 1000;
 const KEEP_IF_SAVING_BELOW = 0.08; // keep the original unless the new file is at least 8% smaller
 
 let ffmpegPath = process.env.FFMPEG_PATH || null;
-if (!ffmpegPath) { try { ffmpegPath = require("ffmpeg-static"); } catch (_) { ffmpegPath = null; } }
+// The package only names a path; on a server installed without its download step the program itself isn't there.
+if (!ffmpegPath) { try { const f = require("ffmpeg-static"); ffmpegPath = f && require("fs").existsSync(f) ? f : null; } catch (_) { ffmpegPath = null; } }
 if (!ffmpegPath) {
   const probe = spawnSync("ffmpeg", ["-version"]);
   if (!probe.error && probe.status === 0) ffmpegPath = "ffmpeg";
@@ -228,4 +229,4 @@ function createVideoCompressor(dir, { remote = null } = {}) {
   return { enqueue, compressedFor, isPending, resumePending, isVideoFile, available: VIDEO_ON && Boolean(ffmpegPath) };
 }
 
-module.exports = { optimizeImage, optimizeAvatar, makeAvatarThumb, createVideoCompressor, extFor, isVideoFile };
+module.exports = { ffmpegPath, optimizeImage, optimizeAvatar, makeAvatarThumb, createVideoCompressor, extFor, isVideoFile };

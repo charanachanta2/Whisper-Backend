@@ -6,7 +6,7 @@ const { person, settingsOf, connected, canViewItem } = require("./social");
 const messages = require("./messages");
 const notify = require("./notify");
 const rooms = require("./rooms");
-const calls = require("./calls");
+const calls = require("./calls"), party = require("./party");
 const storage = require("./storage");
 const EDIT_MS = 5 * 60e3;
 const MUSIC = /^https:\/\/(open\.spotify\.com|spotify\.link|music\.apple\.com|music\.youtube\.com|soundcloud\.com|on\.soundcloud\.com)\//i;
@@ -118,7 +118,7 @@ function start(server) {
       const r = roomOf(roomId); r.photos = (r.photos || []).filter(x => x !== url); if (r.background?.startsWith("image:" + url)) r.background = null;
       touch("rooms", r); tell(r, "background", { roomId: r.id, value: r.background, photos: r.photos, by: me, byName: socket.user.name });
     });
-    calls.attach(io, socket);
+    calls.attach(io, socket); party.attach(io, socket, on);
 
     socket.on("disconnect", () => {
       look(null); notify.setVisible(me, socket.id, false);

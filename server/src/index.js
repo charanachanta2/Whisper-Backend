@@ -13,7 +13,7 @@ async function start() {
   const r2 = (() => { try { return new URL(process.env.R2_PUBLIC_URL).origin; } catch (_) { return ""; } })();
   app.use((req, res, next) => {
     res.set({ "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY", "Permissions-Policy": "camera=(self), microphone=(self)",
-      "Content-Security-Policy": `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: data: blob:; connect-src 'self' ws: wss: ${r2}; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'` });
+      "Content-Security-Policy": `default-src 'self'; script-src 'self' https://www.youtube.com; frame-src https://www.youtube.com https://www.youtube-nocookie.com; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: data: blob:; connect-src 'self' ws: wss: ${r2}; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'` });
     next();
   });
   app.use(compression());
@@ -40,6 +40,7 @@ async function start() {
     if (small) res.type("video/mp4"); else if (name.endsWith(".weba")) res.type("audio/webm");
     res.sendFile(small || path.join(uploads.DIR, name), { maxAge: uploads.videos.isPending(name) ? 0 : "365d", immutable: !uploads.videos.isPending(name) }, e => { if (e && !res.headersSent) res.status(404).end(); });
   });
+  app.get("/room-files/:token", require("./party").serve);
   app.use("/api", require("./routes")(io));
 
   // The app itself. Files with a hash in their name never change, so they're cached for good.

@@ -5,7 +5,7 @@ import { get, post, patch, del, pick, shrink, tooBig, mediaInfo, upload, clock, 
 import { Avatar, IconBtn, Btn, Sheet, Empty, Confirm, Pickable, Row, Field, Loading, SearchBox, Switch, useLongPress, useAuto, tierOf, TIERS } from "./ui.jsx";
 import * as Call from "./call.js";
 import { InBar } from "./bar.jsx";
-import { Dial } from "./dial.jsx"; import { SharedCard } from "./share.jsx"; import { stopSong } from "./song.js";
+import { RoomCards } from "./party.jsx"; import { Dial } from "./dial.jsx"; import { SharedCard } from "./share.jsx"; import { stopSong } from "./song.js";
 
 // ---------------------------------------------------------------- list
 const ChatRow = memo(function ChatRow({ r, me, typing, live }) {
@@ -21,7 +21,7 @@ export function Chats() {
   const rooms = useStore(s => s.rooms), ready = useStore(s => s.roomsReady), me = useStore(s => s.me.id), typing = useStore(s => s.typing), calls = useStore(s => s.calls), online = useStore(s => s.online), [q, setQ] = useState(null), [group, setGroup] = useState(false), [menu, setMenu] = useState(null);
   const list = rooms.filter(r => r.name?.toLowerCase().includes((q || "").toLowerCase()) && (r.last || !r.direct || q)), here = rooms.filter(r => r.inside).length, unread = rooms.filter(r => r.unread).length;
   return <div className="chatsp"><header className="hometop">{q == null ? <p><b>{online ? (unread ? `${unread} unread` : "All quiet") : "Connecting"}</b>{here > 0 && <span>{here} here with you</span>}</p> : <input autoFocus type="search" value={q} placeholder="Search chats" aria-label="Search chats" onChange={e => setQ(e.target.value)} />}<IconBtn icon={q == null ? SearchI : X} label={q == null ? "Search chats" : "Close search"} onClick={() => setQ(q == null ? "" : null)} /><IconBtn icon={Users} label="New group" onClick={() => setGroup(true)} /></header>
-    {!ready ? <Loading /> : list.length ? <Dial rooms={list} onOpen={openChat} render={(r, p) => <DialRow key={r.id} r={r} me={me} typing={typing[r.id]} live={calls[r.id]} p={p} onMenu={setMenu} />} /> : <Empty title={q ? "No chats found" : "It's quiet in here"} text={q ? "Try a different name." : "Find someone in People and say hello."} />}
+    {q == null && <RoomCards />}{!ready ? <Loading /> : list.length ? <Dial rooms={list} onOpen={openChat} render={(r, p) => <DialRow key={r.id} r={r} me={me} typing={typing[r.id]} live={calls[r.id]} p={p} onMenu={setMenu} />} /> : <Empty title={q ? "No chats found" : "It's quiet in here"} text={q ? "Try a different name." : "Find someone in People and say hello."} />}
     {group && <NewGroup onClose={() => setGroup(false)} />}{menu && <RoomSheet room={menu} onClose={() => setMenu(null)} />}</div>;
 }
 const DialRow = memo(function DialRow({ r, me, typing, live, p, onMenu }) {

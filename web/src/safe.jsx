@@ -27,7 +27,7 @@ export function Safe({ first }) {
   return <Screen title={d.mine ? "Your safe" : `${d.owner.name.split(" ")[0]}'s safe`} sub={d.mine ? null : "Shared with you"} footer={view}><div className="stack pad safe">
     {d.mine && <><div className="safeuse"><div className="sbar" role="meter" aria-label="Safe space used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(full)}><i className="p-photos" style={{ width: d.used ? `max(3px, ${full}%)` : 0 }} /></div><p className="soft">{mb(d.used)} of {Math.round(d.limit / 1048576)} MB used</p></div>
       <div className="list glass"><Row icon={UsersRound} title="Who can open it" sub={d.shared.length ? `${d.shared.length} ${d.shared.length === 1 ? "person" : "people"}, by typing ${d.owner.username}.secret` : "Only you"} onClick={() => setWho(true)} /></div>
-      <Btn icon={ImagePlus} busy={Boolean(busy)} onClick={add}>{busy || "Add pictures"}</Btn></>}
+      <Btn disabled={Boolean(busy)} onClick={add}>{busy || <><ImagePlus size={20} />Add pictures</>}</Btn></>}
     {d.items.length ? <div className="pgrid">{d.items.map((x, i) => <button type="button" key={x.id} aria-label={`Picture ${i + 1}`} onClick={() => setAt(i)}><Secret id={x.id} small /></button>)}</div> : <div className="empty"><Lock size={34} /><h3>Nothing in here yet</h3><p>{d.mine ? "Pictures you add stay out of your chats, posts and profile." : "Pictures they add will show up here."}</p></div>}
   </div>
     {sure && <Confirm title="Delete this picture?" text="It's removed from your safe for good." yes="Delete" onYes={gone} onClose={() => setSure(false)} />}

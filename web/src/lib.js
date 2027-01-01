@@ -113,3 +113,15 @@ export async function pushOn() {
 }
 export async function pushOff() { const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (s) { await post("/push/off", { endpoint: s.endpoint }).catch(() => {}); await s.unsubscribe(); } }
 export const pushState = async () => { if (!pushSupported() || Notification.permission !== "granted") return false; return Boolean(await (await navigator.serviceWorker.ready).pushManager.getSubscription()); };
+
+// ---- Big files for rooms, in pieces. If the connection drops, it carries on from the last piece.
+const sendPiece = (path, blob, on) => new Promise((ok, no) => { const x = new XMLHttpRequest(); x.open("PUT", "/api" + path); x.setRequestHeader("authorization", `Bearer ${token}`); x.setRequestHeader("content-type", "application/octet-stream"); x.timeout = 120e3; x.upload.onprogress = e => on(e.loaded); x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch {} x.status < 300 ? ok(d) : no(Object.assign(new Error(d.error || "The upload stopped. Try again."), { status: x.status })); }; x.onerror = x.ontimeout = () => no(new Error("offline")); x.send(blob); });
+export async function uploadBig(room, file, onProgress, stopped) {
+  const { up, chunk } = await post("/rooms-files/" + room, { name: file.name, size: file.size }); let at = 0, misses = 0;
+  while (at < file.size) {
+    if (stopped()) { del("/rooms-files/" + up).catch(() => {}); return null; }
+    try { const r = await sendPiece(`/rooms-files/${up}?at=${at}`, file.slice(at, at + chunk), n => onProgress(Math.min(1, (at + n) / file.size))); at = r.got; misses = 0; }
+    catch (e) { if (e.status && e.status < 500) throw e; if (++misses > 60) throw new Error("The upload stopped because the connection is gone. Try again."); await new Promise(k => setTimeout(k, Math.min(5000, 800 * misses))); }
+  }
+  return up;
+}

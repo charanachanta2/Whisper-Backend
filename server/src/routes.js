@@ -3,7 +3,7 @@ const { Binary } = require("mongodb");
 const { col } = require("./db");
 const { S, put, touch, remove, userByName, followingOf, followersOf, notesOf, roomsOf, subsOf } = require("./state");
 const A = require("./auth"), soc = require("./social"), rooms = require("./rooms"), messages = require("./messages"), notify = require("./notify"), invites = require("./invites"), music = require("./music"), calls = require("./calls"), storage = require("./storage"), uploads = require("./uploads");
-const safe = require("./safe");
+const safe = require("./safe"), party = require("./party"), youtube = require("./youtube");
 const { optimizeAvatar, makeAvatarThumb } = require("./media");
 const { cleanMedia, ownMedia } = require("./realtime");
 const DAY = 864e5;
@@ -122,8 +122,8 @@ module.exports = function routes(io) {
     }
     return { user: soc.withFlags(me, u) };
   }));
-  r.delete("/people/:id/follow", h(req => { if (S.follows.has(`${req.user.id}>${req.params.id}`)) noAuto(req.user, req.params.id); safe.unshare(req.user.id, req.params.id); remove("follows", `${req.user.id}>${req.params.id}`); pairChanged(req.user.id, req.params.id); const u = S.users.get(req.params.id); return { user: u ? soc.withFlags(req.user.id, u) : null }; }));
-  r.delete("/followers/:id", h(req => { noAuto(req.user, req.params.id); safe.unshare(req.user.id, req.params.id); remove("follows", `${req.params.id}>${req.user.id}`); remove("follows", `${req.user.id}>${req.params.id}`); pairChanged(req.user.id, req.params.id); }));
+  r.delete("/people/:id/follow", h(req => { if (S.follows.has(`${req.user.id}>${req.params.id}`)) noAuto(req.user, req.params.id); safe.unshare(req.user.id, req.params.id); setImmediate(party.recheck); remove("follows", `${req.user.id}>${req.params.id}`); pairChanged(req.user.id, req.params.id); const u = S.users.get(req.params.id); return { user: u ? soc.withFlags(req.user.id, u) : null }; }));
+  r.delete("/followers/:id", h(req => { noAuto(req.user, req.params.id); safe.unshare(req.user.id, req.params.id); setImmediate(party.recheck); remove("follows", `${req.params.id}>${req.user.id}`); remove("follows", `${req.user.id}>${req.params.id}`); pairChanged(req.user.id, req.params.id); }));
 
   // ---- Chats
   const myRoom = req => { const x = S.rooms.get(req.params.id); if (!rooms.member(x, req.user.id)) throw bad("Chat not found.", 404); return x; };
@@ -144,6 +144,12 @@ module.exports = function routes(io) {
     io.to(`u:${me}`).emit("room:gone", { roomId: x.id });
   }));
   r.get("/ice", h(req => ({ ice: calls.iceServers(req.user.id) })));
+  // ---- Music and streaming rooms (everything live goes through the socket; only files and searches come here)
+  const finds = A.limiter(20, 10 * 60e3);
+  r.post("/youtube/search", json, h(req => { const q = str(req.body?.q, 100); if (q && !finds("yt" + req.user.id)) throw bad("That's a lot of searches. Wait a few minutes.", 429); return youtube.search(q, req.body?.kind === "music" ? "music" : "stream"); }));
+  r.post("/rooms-files/:id", json, h(req => party.begin(req.user.id, req.params.id, req.body || {})));
+  r.put("/rooms-files/:up", h(req => party.piece(req, req.user.id, req.params.up)));
+  r.delete("/rooms-files/:up", h(req => { party.stop(req.user.id, req.params.up); }));
   // ---- The secret safe (the name travels in the body, so it never lands in a server log)
   r.post("/safe/open", json, h(req => safe.open(req.user.id, req.body?.name)));
   r.post("/safe", h(req => safe.add(req, req.user.id)));

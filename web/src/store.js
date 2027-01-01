@@ -3,7 +3,7 @@ import * as L from "./lib.js";
 import * as Call from "./call.js";
 const { disk, get, post } = L;
 
-let s = { accounts: disk.get("accounts", []), me: null, token: null, tab: "chats", stack: [], rooms: [], roomsReady: false, msgs: {}, typing: {}, unreadActivity: 0, online: false, toast: null, banner: null, ring: null, call: null, calls: {}, feed: 0, prefs: { theme: "system", lite: false, ...disk.get("prefs", {}) }, install: null };
+let s = { accounts: disk.get("accounts", []), me: null, token: null, tab: "chats", stack: [], rooms: [], roomsReady: false, msgs: {}, typing: {}, unreadActivity: 0, online: false, toast: null, banner: null, ring: null, call: null, calls: {}, feed: 0, prefs: { theme: "system", lite: false, ...disk.get("prefs", {}) }, install: null, parties: [], party: null, partyChat: [], partyFile: null };
 const subs = new Set();
 export const S = () => s;
 export const set = p => { s = { ...s, ...(typeof p === "function" ? p(s) : p) }; subs.forEach(f => f()); };
@@ -91,6 +91,8 @@ const badge = () => { const n = s.rooms.reduce((a, r) => a + (r.unread || 0), 0)
 document.addEventListener("visibilitychange", () => { if (s.me) { if (document.visibilityState === "visible" && socket && !socket.connected) socket.connect(); seen(); } });
 addEventListener("online", () => socket && !socket.connected && socket.connect());
 
+export async function joinParty(id) { const r = await ask("party:join", { id }); if (r.ok) set({ party: { ...r.party, heard: performance.now() }, partyChat: r.chat, partySearch: r.search }); else if (!r.offline) { toast(r.error, true); if (s.party?.id === id) set({ party: { ...s.party, gone: true } }); } return r; }
+export const leaveParty = id => { if (s.party?.id === id) { ask("party:leave", { id }); set({ party: null, partyChat: [] }); } };
 // ---- Accounts
 const saveAccounts = a => { disk.set("accounts", a); set({ accounts: a }); };
 export const setMe = user => { set({ me: user }); saveAccounts(s.accounts.map(a => (a.user.id === user.id ? { ...a, user } : a))); };
@@ -99,7 +101,7 @@ export function signIn(token, user) { saveAccounts([{ token, user }, ...s.accoun
 export const switchTo = id => { const a = s.accounts.find(x => x.user.id === id); if (a) start(a.token, a.user); };
 export async function signOut() { await L.pushOff().catch(() => {}); drop(); }
 function drop() { const id = s.me?.id; if (id) { disk.set("cache." + id, null); disk.set("outbox." + id, null); } const rest = s.accounts.filter(a => a.user.id !== id); saveAccounts(rest); if (rest[0]) start(rest[0].token, rest[0].user); else stop(); }
-function stop() { socket?.removeAllListeners(); socket?.disconnect(); socket = null; Call.reset(); L.setToken(null); disk.set("current", null); set({ me: null, token: null, rooms: [], roomsReady: false, msgs: {}, stack: [], typing: {}, ring: null, call: null, calls: {}, tab: "chats", unreadActivity: 0, online: false }); }
+function stop() { socket?.removeAllListeners(); socket?.disconnect(); socket = null; Call.reset(); L.setToken(null); disk.set("current", null); set({ me: null, token: null, rooms: [], roomsReady: false, msgs: {}, stack: [], typing: {}, ring: null, call: null, calls: {}, parties: [], party: null, partyChat: [], tab: "chats", unreadActivity: 0, online: false }); }
 export async function start(token, user) {
   const pushWas = s.me && s.me.id !== user.id && (await L.pushState().catch(() => false));
   stop(); disk.set("current", user.id); L.setToken(token, () => { toast("You were signed out. Sign in again."); drop(); });
@@ -114,7 +116,7 @@ export async function refresh() { await Promise.allSettled([loadRooms(), get("/m
 let first = true;
 function wire(k) {
   first = true;
-  k.on("connect", () => { set({ online: true }); seen(); flush(); Call.rejoin(); if (!first) { refresh(); const r = currentRoom(); if (r) loadRoom(r); set({ feed: s.feed + 1 }); } first = false; });
+  k.on("connect", () => { set({ online: true }); seen(); flush(); Call.rejoin(); ask("parties", {}).then(r => r.ok && set({ parties: r.parties })); if (s.party && !s.party.gone) joinParty(s.party.id); if (!first) { refresh(); const r = currentRoom(); if (r) loadRoom(r); set({ feed: s.feed + 1 }); } first = false; });
   k.on("disconnect", why => { set({ online: false }); if (why === "io server disconnect") setTimeout(() => socket === k && get("/me").then(() => k.connect()).catch(() => {}), 500); });
   k.on("connect_error", e => { set({ online: false }); if (e.message === "unauthorized") get("/me").catch(() => {}); });
   k.on("msg", receive);
@@ -130,6 +132,8 @@ function wire(k) {
   k.on("room:gone", d => { const r = { ...s.msgs }; delete r[d.roomId]; set({ rooms: s.rooms.filter(x => x.id !== d.roomId), msgs: r }); });
   k.on("typing", d => { const key = d.roomId + d.userId; clearTimeout(typingTimers[key]); if (!d.typing) return clearTyping(d.roomId, d.userId); set({ typing: { ...s.typing, [d.roomId]: { ...s.typing[d.roomId], [d.userId]: d.name } } }); typingTimers[key] = setTimeout(() => clearTyping(d.roomId, d.userId), 5000); });
   k.on("notify", n => { set({ unreadActivity: s.unreadActivity + 1, feed: s.feed + 1 }); L.play("activity"); showBanner(s.me.settings.privateAlerts && n.kind !== "storage" ? { kind: "activity", title: "Hush", body: "New activity" } : { kind: "activity", title: n.title, body: n.body }); });
+  k.on("parties", l => set({ parties: l })); k.on("party", p => s.party?.id === p.id && p.rev > s.party.rev && set({ party: { ...p, heard: performance.now() } })); k.on("party:say", d => s.party?.id === d.id && set({ partyChat: [...s.partyChat, d.message].slice(-100) }));
+  k.on("party:gone", d => s.party?.id === d.id && set({ party: { ...s.party, gone: true } })); k.on("party:file", d => set({ partyFile: d }));
   k.on("feed", () => set({ feed: s.feed + 1 }));
   Call.wire(k);
 }
