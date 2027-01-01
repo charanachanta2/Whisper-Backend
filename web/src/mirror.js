@@ -12,7 +12,7 @@ const flush = async x => { for (const c of x.waiting.splice(0)) await x.pc.addIc
 
 export async function start(id, picture = true) {
   if (mine) return; let s; const music = !picture;
-  try { s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30, max: 30 }, width: { max: 1920 }, height: { max: 1080 } }, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, restrictOwnAudio: true }, systemAudio: "include", selfBrowserSurface: "exclude", surfaceSwitching: "include" }); }
+  try { s = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: "monitor", frameRate: { ideal: 30, max: 30 }, width: { max: 1920 }, height: { max: 1080 } }, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, restrictOwnAudio: true }, systemAudio: "include", windowAudio: "system", monitorTypeSurfaces: "include", selfBrowserSurface: "exclude", surfaceSwitching: "include" }); }
   catch (e) { if (e.name !== "NotAllowedError" && e.name !== "AbortError") toast("This device doesn't let Hush share the screen.", true); return; }
   const sound = s.getAudioTracks()[0], view = s.getVideoTracks()[0], drop = () => s.getTracks().forEach(t => t.stop());
   if (music && !sound) { drop(); return toast("No sound was shared. Choose the tab or screen with your music, and turn on the audio switch in that window.", true); }
