@@ -864,11 +864,20 @@ class WebRtcAudioRecord {
     Logging.d(TAG, "createAudioRecordOnMOrHigher");
     // Changed for Hush: record the sound other apps are playing instead of the microphone.
     if (HushPlayback.capture != null && android.os.Build.VERSION.SDK_INT >= 29) {
-      return new AudioRecord.Builder()
-          .setAudioFormat(new AudioFormat.Builder().setEncoding(audioFormat).setSampleRate(sampleRate).setChannelMask(channelConfig).build())
-          .setBufferSizeInBytes(bufferSizeInBytes)
-          .setAudioPlaybackCaptureConfig(HushPlayback.capture)
-          .build();
+      // The phone's sound system is sometimes not ready for this at the very first moment.
+      for (int i = 0; ; i++) {
+        try {
+          return new AudioRecord.Builder()
+              .setAudioFormat(new AudioFormat.Builder().setEncoding(audioFormat).setSampleRate(sampleRate).setChannelMask(channelConfig).build())
+              .setBufferSizeInBytes(bufferSizeInBytes)
+              .setAudioPlaybackCaptureConfig(HushPlayback.capture)
+              .build();
+        } catch (UnsupportedOperationException e) {
+          Logging.w(TAG, "playback capture not ready, try " + (i + 1));
+          if (i >= 7) throw e;
+          try { Thread.sleep(250); } catch (InterruptedException x) { Thread.currentThread().interrupt(); throw e; }
+        }
+      }
     }
     return new AudioRecord.Builder()
         .setAudioSource(audioSource)

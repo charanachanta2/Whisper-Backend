@@ -127,6 +127,14 @@ public class ShareService extends Service {
     @Override public void onDisplayRemoved(int id) {}
     @Override public void onDisplayChanged(int id) { if (id != Display.DEFAULT_DISPLAY || capturer == null) return; int w = width, h = height; measure(); if (w != width || h != height) { capturer.changeCaptureFormat(width, height, FPS); tune(); } }
   };
+  // A screen where nothing moves gives no new pictures, and someone who just joined would see nothing. So it's drawn again now and then.
+  private long seen;
+  private final Runnable refresh = new Runnable() {
+    @Override public void run() {
+      if (capturer == null) return; long n = capturer.getNumCapturedFrames(); if (n == seen && !peers.isEmpty()) try { capturer.changeCaptureFormat(width, height, FPS); } catch (Exception e) { Log.w(TAG, "refresh", e); }
+      seen = n; main.postDelayed(this, 1500);
+    }
+  };
   private void measure() {
     DisplayMetrics d = new DisplayMetrics(); getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(d);
     double k = Math.min(1, LONG_EDGE / (double) Math.max(d.widthPixels, d.heightPixels)); width = Math.max(16, (int) Math.round(d.widthPixels * k / 16) * 16); height = Math.max(16, (int) Math.round(d.heightPixels * k / 16) * 16);
@@ -139,7 +147,7 @@ public class ShareService extends Service {
     if (video) {
       measure(); frames = SurfaceTextureHelper.create("HushScreen", egl.getEglBaseContext()); videoSource = factory.createVideoSource(false);
       capturer = new ScreenCapturerAndroid(data, revoked); capturer.initialize(frames, getApplicationContext(), videoSource.getCapturerObserver()); capturer.startCapture(width, height, FPS);
-      projection = capturer.getMediaProjection(); videoTrack = factory.createVideoTrack("screen", videoSource); getSystemService(DisplayManager.class).registerDisplayListener(turned, main);
+      projection = capturer.getMediaProjection(); videoTrack = factory.createVideoTrack("screen", videoSource); getSystemService(DisplayManager.class).registerDisplayListener(turned, main); seen = -1; main.postDelayed(refresh, 1500);
     } else { projection = getSystemService(MediaProjectionManager.class).getMediaProjection(Activity.RESULT_OK, data); projection.registerCallback(revoked, main); }
     if (sound && Build.VERSION.SDK_INT >= 29) {
       // What other apps play: music, videos, games. Phone calls and voice chats aren't included, and apps can refuse.
@@ -241,7 +249,7 @@ public class ShareService extends Service {
   }
   private void release() {
     running = false; Socket s = socket; socket = null; if (s != null) { if (s.connected()) s.emit("share:stop", new JSONObject()); main.postDelayed(() -> { s.off(); s.disconnect(); }, 400); }
-    try { getSystemService(DisplayManager.class).unregisterDisplayListener(turned); } catch (Exception ignored) {}
+    main.removeCallbacks(refresh); try { getSystemService(DisplayManager.class).unregisterDisplayListener(turned); } catch (Exception ignored) {}
     closePeers(); MediaProjection m = projection; projection = null;
     if (capturer != null) { try { capturer.stopCapture(); } catch (Exception e) { Log.w(TAG, "stop", e); } capturer.dispose(); capturer = null; } else if (m != null) { m.unregisterCallback(revoked); m.stop(); }
     if (videoTrack != null) { videoTrack.dispose(); videoTrack = null; } if (videoSource != null) { videoSource.dispose(); videoSource = null; } if (audioTrack != null) { audioTrack.dispose(); audioTrack = null; } if (audioSource != null) { audioSource.dispose(); audioSource = null; }
