@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import * as L from "./lib.js";
-import * as Call from "./call.js";
+import * as Call from "./call.js"; import * as Mirror from "./mirror.js";
 const { disk, get, post } = L;
 
 let s = { accounts: disk.get("accounts", []), me: null, token: null, tab: "chats", stack: [], rooms: [], roomsReady: false, msgs: {}, typing: {}, unreadActivity: 0, online: false, toast: null, banner: null, ring: null, call: null, calls: {}, feed: 0, prefs: { theme: "system", lite: false, ...disk.get("prefs", {}) }, install: null, parties: [], party: null, partyChat: [], partyFile: null };
@@ -116,7 +116,7 @@ export async function refresh() { await Promise.allSettled([loadRooms(), get("/m
 let first = true;
 function wire(k) {
   first = true;
-  k.on("connect", () => { set({ online: true }); seen(); flush(); ask("parties", {}).then(r => r.ok && set({ parties: r.parties })); (s.party && !s.party.gone ? joinParty(s.party.id) : Promise.resolve()).then(() => Call.rejoin()); if (!first) { refresh(); const r = currentRoom(); if (r) loadRoom(r); set({ feed: s.feed + 1 }); } first = false; });
+  k.on("connect", () => { set({ online: true }); seen(); flush(); ask("parties", {}).then(r => r.ok && set({ parties: r.parties })); (s.party && !s.party.gone ? joinParty(s.party.id) : Promise.resolve()).then(() => { Call.rejoin(); Mirror.again(); }); if (!first) { refresh(); const r = currentRoom(); if (r) loadRoom(r); set({ feed: s.feed + 1 }); } first = false; });
   k.on("disconnect", why => { set({ online: false }); if (why === "io server disconnect") setTimeout(() => socket === k && get("/me").then(() => k.connect()).catch(() => {}), 500); });
   k.on("connect_error", e => { set({ online: false }); if (e.message === "unauthorized") get("/me").catch(() => {}); });
   k.on("msg", receive);
@@ -133,7 +133,7 @@ function wire(k) {
   k.on("typing", d => { const key = d.roomId + d.userId; clearTimeout(typingTimers[key]); if (!d.typing) return clearTyping(d.roomId, d.userId); set({ typing: { ...s.typing, [d.roomId]: { ...s.typing[d.roomId], [d.userId]: d.name } } }); typingTimers[key] = setTimeout(() => clearTyping(d.roomId, d.userId), 5000); });
   k.on("notify", n => { set({ unreadActivity: s.unreadActivity + 1, feed: s.feed + 1 }); L.play("activity"); showBanner(s.me.settings.privateAlerts && n.kind !== "storage" ? { kind: "activity", title: "Hush", body: "New activity" } : { kind: "activity", title: n.title, body: n.body }); });
   k.on("parties", l => set({ parties: l })); k.on("party", p => s.party?.id === p.id && p.rev > s.party.rev && set({ party: { ...p, heard: performance.now() } })); k.on("party:say", d => s.party?.id === d.id && set({ partyChat: [...s.partyChat, d.message].slice(-100) }));
-  k.on("party:gone", d => s.party?.id === d.id && set({ party: { ...s.party, gone: true } })); k.on("party:file", d => set({ partyFile: d }));
+  k.on("party:gone", d => s.party?.id === d.id && set({ party: { ...s.party, gone: true } })); k.on("party:signal", Mirror.signal); k.on("party:file", d => set({ partyFile: d }));
   k.on("feed", () => set({ feed: s.feed + 1 }));
   Call.wire(k);
 }

@@ -247,3 +247,10 @@ test("rooms: voice chat never rings or gets logged, only people inside can talk,
   await B.ask("party:leave", { id }); await seen(B, "call:end"); assert.equal(C.calls.get(id).peers.size, 1); await A.ask("call:leave", { roomId: id, peerId: "peer-asha-1" }); assert.equal(C.calls.has(id), false); assert.equal(P.parties.has(id), true, "the room goes on");
   await v(A, "peer-asha-2"); await A.ask("party:act", { id, act: "end" }); await seen(A, "call:end", d => d.reason === "room"); assert.equal(C.calls.size, 0); [A, B, R].forEach(s => s.close());
 });
+test("rooms: one person shares a screen at a time, introductions only pass between them and people inside", async () => {
+  const P = require("../src/party"), A = await sock(U.asha), B = await sock(U.bala), R = await sock(U.ravi), { id } = await A.ask("party:start", { kind: "stream" }); await A.ask("party:join", { id }); await B.ask("party:join", { id });
+  assert.ok((await A.ask("party:add", { id, video: "dQw4w9WgXcQ" })).ok); assert.equal(P.parties.get(id).playing, true); assert.equal((await R.ask("party:mirror", { id, on: true })).ok, false);
+  const m = await B.ask("party:mirror", { id, on: true, sound: true }); assert.ok(m.ok); assert.ok(m.ice.length); const s = await seen(A, "party", d => d.mirror); assert.equal(s.playing, false); assert.equal(s.mirror.by, U.bala.id); assert.match((await A.ask("party:mirror", { id, on: true })).error, /already sharing/); assert.match((await A.ask("party:act", { id, act: "play" })).error, /sharing/);
+  await A.ask("party:signal", { id, to: s.mirror.sid, data: { want: true } }); assert.equal((await seen(B, "party:signal")).from, A.id); await B.ask("party:signal", { id, to: R.id, data: { x: 1 } }); assert.equal((await R.ask("party:signal", { id, to: s.mirror.sid, data: {} })).ok, false); await new Promise(r => setTimeout(r, 50)); assert.ok(!R.got.some(([e]) => e === "party:signal"));
+  B.close(); await seen(A, "party", d => d.rev > s.rev && !d.mirror); await A.ask("party:act", { id, act: "end" }); A.close(); R.close();
+});

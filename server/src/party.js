@@ -18,21 +18,21 @@ const mayControl = (p, u) => p.open || p.owner === u || !p.people.has(p.owner);
 const cur = p => p.list[p.i] || null;
 const place = p => { const d = cur(p)?.duration, t = p.playing ? p.pos + Math.max(0, Date.now() - p.at) / 1000 : p.pos; return d ? Math.min(d, t) : t; };
 const people = p => [...p.people.keys()].map(soc.active).filter(Boolean).map(soc.person);
-const view = p => ({ id: p.id, kind: p.kind, name: p.name, owner: p.owner, open: p.open, people: people(p), list: p.list, cur: cur(p)?.id || null, playing: p.playing, pos: p.pos, at: p.at, rev: p.rev, now: Date.now() });
-const card = p => ({ id: p.id, kind: p.kind, name: p.name, owner: soc.person(soc.active(p.owner) || { id: p.owner, name: "" }), count: p.people.size, people: people(p).slice(0, 4), title: cur(p)?.title || null, playing: p.playing });
+const view = p => ({ id: p.id, kind: p.kind, name: p.name, owner: p.owner, open: p.open, people: people(p), list: p.list, cur: cur(p)?.id || null, mirror: p.mirror || null, playing: p.playing, pos: p.pos, at: p.at, rev: p.rev, now: Date.now() });
+const card = p => ({ id: p.id, kind: p.kind, name: p.name, owner: soc.person(soc.active(p.owner) || { id: p.owner, name: "" }), count: p.people.size, people: people(p).slice(0, 4), title: p.mirror ? `${soc.active(p.mirror.by)?.name.split(" ")[0] || "Someone"} is sharing ${p.kind === "music" ? "music" : "their screen"}` : cur(p)?.title || null, playing: p.playing });
 const listFor = u => [...parties.values()].filter(p => mayJoin(p, u)).map(card);
 function send(p) { p.rev++; p.used = Date.now(); plan(p); io?.to(`p:${p.id}`).emit("party", view(p)); lobby(); }
 let lobbyTimer = null;
 const lobby = () => { lobbyTimer ||= setTimeout(() => { lobbyTimer = null; for (const u of rooms.online.keys()) io?.to(`u:${u}`).emit("parties", listFor(u)); }, 250); };
 // Moves on by itself when something ends, so the room keeps going even if every phone is locked.
 function plan(p) { clearTimeout(p.timer); const c = cur(p); if (p.playing && c?.duration) p.timer = setTimeout(() => parties.has(p.id) && cur(p)?.id === c.id && p.playing && next(p), Math.min(2 ** 31 - 1, Math.max(0, (c.duration - p.pos) * 1000 - (Date.now() - p.at)) + 1500)); }
-function play(p, i, pos = 0) { p.i = i; p.pos = pos; p.done = false; p.playing = Boolean(cur(p)); p.at = Date.now() + LEAD; send(p); }
+function play(p, i, pos = 0) { p.i = i; p.pos = pos; p.done = false; p.playing = Boolean(cur(p)) && !p.mirror; p.at = Date.now() + LEAD; send(p); }
 // A file that has finished is deleted a few minutes later, unless someone starts it again.
 function spent(p, x) { if (x?.src === "file") setTimeout(() => { if (!parties.has(p.id) || cur(p)?.id === x.id && !p.done) return; const i = p.list.indexOf(x); if (i < 0) return; p.list.splice(i, 1); dropFile(x.token); if (i <= p.i) p.i--; if (p.i < 0 || p.done) { p.pos = cur(p)?.duration || 0; p.playing = false; p.done = true; } send(p); }, PLAYED_MS).unref(); }
 function next(p) { spent(p, cur(p)); if (p.i + 1 < p.list.length) return play(p, p.i + 1); const d = cur(p)?.duration; p.pos = d || place(p); p.playing = false; p.done = true; p.at = Date.now(); send(p); }
 function append(p, item) { p.list.push(item); if (!cur(p) || p.done) play(p, p.list.length - 1); else send(p); }
 // Rooms left open with nothing playing for two hours close, so a forgotten phone can't hold files on the server.
-setInterval(() => { for (const p of parties.values()) if (!p.playing && Date.now() - p.used > FORGOTTEN_MS) close(p); }, 10 * 60e3).unref();
+setInterval(() => { for (const p of parties.values()) if (!p.playing && !p.mirror && Date.now() - p.used > FORGOTTEN_MS) close(p); }, 10 * 60e3).unref();
 const dropFile = token => { const f = files.get(token); if (!f) return; files.delete(token); fs.rm(f.path, { force: true }, () => {}); };
 function close(p) {
   if (!parties.has(p.id)) return; calls.out(io, p.id); parties.delete(p.id); clearTimeout(p.timer); clearTimeout(p.empty);
@@ -41,7 +41,7 @@ function close(p) {
 }
 // A phone that only lost its signal keeps its place in the voice chat for a few seconds (calls.js waits for it).
 function leave(p, u, sid, lost) {
-  const s = p.people.get(u); if (!s?.delete(sid)) return; if (s.size) return; if (!lost) calls.out(io, p.id, u); p.people.delete(u);
+  const s = p.people.get(u); if (!s?.delete(sid)) return; if (p.mirror?.sid === sid) { p.mirror = null; if (s.size) send(p); } if (s.size) return; if (!lost) calls.out(io, p.id, u); p.people.delete(u);
   if (!p.people.size) { clearTimeout(p.empty); p.empty = setTimeout(() => !p.people.size && close(p), EMPTY_MS); }
   send(p);
 }
@@ -68,6 +68,17 @@ function attach(server, socket, on) {
     clearTimeout(p.empty); if (!p.people.has(me)) p.people.set(me, new Set()); p.people.get(me).add(socket.id); socket.join(`p:${p.id}`); send(p); return { party: view(p), chat: p.chat, search: youtube.ready(), voice: calls.voiceOf(p.id) };
   });
   on("party:leave", ({ id }) => { const p = parties.get(String(id)); if (p) { socket.leave(`p:${p.id}`); leave(p, me, socket.id); } });
+  // Sharing a screen or its sound: the server only says who is sharing and passes the phones' introductions along.
+  on("party:mirror", ({ id, on: want, sound }) => {
+    const p = inside(id), m = p.mirror; if (!want) { if (m?.sid === socket.id || (m && p.owner === me)) { p.mirror = null; send(p); } return; }
+    if (!mayControl(p, me)) throw fail("Only the person who started the room can do that."); if (m && m.by !== me) throw fail(`${soc.active(m.by)?.name.split(" ")[0] || "Someone"} is already sharing.`);
+    if (p.playing) { p.pos = place(p); p.playing = false; p.at = Date.now(); } p.mirror = { by: me, sid: socket.id, sound: Boolean(sound) }; send(p); return { ice: calls.iceServers(me) };
+  });
+  on("party:ice", ({ id }) => { inside(id); return { ice: calls.iceServers(me) }; });
+  on("party:signal", ({ id, to, data }) => {
+    const p = inside(id), m = p.mirror; if (!m || (m.sid !== socket.id && m.sid !== to)) return; if (![...p.people.values()].some(s => s.has(to))) return;
+    if (JSON.stringify(data || null).length > 200000) throw fail("That didn't work."); io.to(to).emit("party:signal", { id: p.id, from: socket.id, data });
+  });
   on("party:clock", () => ({ now: Date.now() }));
   on("party:add", async ({ id, video }) => {
     const p = inside(id), v = youtube.idOf(video); if (!v) throw fail("That isn't a YouTube link."); if (p.list.length >= MAX_LIST) throw fail("The list is full. Remove something first.");
@@ -86,6 +97,7 @@ function attach(server, socket, on) {
     if (act === "end") { if (p.owner !== me) throw fail("Only the person who started the room can end it."); return close(p); }
     if (act === "open") { if (p.owner !== me) throw fail("Only the person who started the room can change this."); p.open = Boolean(want); return send(p); }
     if (!mayControl(p, me)) throw fail("Only the person who started the room can do that."); if (!c) return;
+    if (p.mirror && ["play", "next", "jump"].includes(act)) throw fail("Someone is sharing right now. Stop that first.");
     if (act === "play") { if (p.playing) return; if (p.done) return play(p, p.i); p.playing = true; p.at = Date.now() + 400; return send(p); }
     if (act === "pause") { if (!p.playing) return; p.pos = place(p); p.playing = false; p.at = Date.now(); return send(p); }
     if (act === "seek") { const t = Number(pos); if (!Number.isFinite(t) || t < 0) return; p.pos = Math.min(t, c.duration ? Math.max(0, c.duration - 1) : 864e2); p.done = false; p.at = Date.now() + (p.playing ? 600 : 0); return send(p); }
