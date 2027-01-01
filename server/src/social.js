@@ -24,14 +24,14 @@ const withFlags = (me, u) => ({ ...person(u), followedByMe: isFollowing(me, u.id
 const mentionUsers = item => (item.mentions || []).map(active).filter(Boolean).map(u => ({ id: u.id, username: u.username, name: u.name }));
 const audienceFor = (item, me) => (item.userId === me ? { audience: Array.isArray(item.audience) ? item.audience : null } : {});
 function post(p, me) {
-  const { likes = [], comments = [], audience, ...rest } = p; const a = S.users.get(p.userId);
-  return { ...rest, ...audienceFor(p, me), author: a ? person(a) : { id: p.userId, name: p.userName }, likeCount: likes.length, likedByMe: likes.includes(me), commentCount: comments.length, mentionUsers: mentionUsers(p),
-    comments: comments.slice(-200).map(c => { const u = S.users.get(c.userId); return { id: c.id, text: c.text, createdAt: c.createdAt, author: u ? person(u) : { id: c.userId, name: c.userName } }; }) };
+  const { likes = [], comments = [], audience, clientId, ...rest } = p; const a = S.users.get(p.userId), fans = likes.filter(u => u !== me).map(active).filter(Boolean);
+  return { ...rest, ...audienceFor(p, me), author: a ? person(a) : { id: p.userId, name: p.userName }, likeCount: likes.length, likedByMe: likes.includes(me), savedByMe: (S.users.get(me)?.saved || []).includes(p.id), likers: (fans.filter(u => connected(me, u.id)).concat(fans.filter(u => !connected(me, u.id)))).slice(0, 2).map(person), commentCount: comments.length, mentionUsers: mentionUsers(p),
+    comments: comments.slice(-200).map(c => { const u = S.users.get(c.userId); return { id: c.id, parentId: c.parentId || null, likeCount: (c.likes || []).length, likedByMe: (c.likes || []).includes(me), text: c.text, createdAt: c.createdAt, author: u ? person(u) : { id: c.userId, name: c.userName } }; }) };
 }
-function viewers(s) { return (s.viewers || []).map(uid => { const u = S.users.get(uid); return u && { ...person(u), viewedAt: s.viewTimes?.[uid] || null }; }).filter(Boolean).reverse(); }
+function viewers(s) { return (s.viewers || []).map(uid => { const u = S.users.get(uid); return u && { ...person(u), viewedAt: s.viewTimes?.[uid] || null, liked: (s.likes || []).includes(uid) }; }).filter(Boolean).reverse(); }
 function story(s, me) {
-  const { viewers: v = [], viewTimes, mediaOwnerId, audience, ...rest } = s; const a = S.users.get(s.userId), mine = s.userId === me;
-  return { ...rest, ...audienceFor(s, me), author: a ? person(a) : { id: s.userId, name: s.userName }, viewedByMe: mine || v.includes(me), ...(mine ? { viewCount: v.length } : {}), mentionUsers: mentionUsers(s),
+  const { viewers: v = [], likes = [], viewTimes, mediaOwnerId, audience, clientId, ...rest } = s; const a = S.users.get(s.userId), mine = s.userId === me;
+  return { ...rest, ...audienceFor(s, me), author: a ? person(a) : { id: s.userId, name: s.userName }, viewedByMe: mine || v.includes(me), likedByMe: likes.includes(me), ...(mine ? { viewCount: v.length, likeCount: likes.length } : {}), mentionUsers: mentionUsers(s),
     canReshare: !mine && (s.mentions || []).includes(me) && ![...S.stories.values()].some(x => x.userId === me && x.sharedFrom?.storyId === s.id) };
 }
 module.exports = { person, meForClient, settingsOf, visibilityOf, canSeeAccount, active, isFollowing, connected, friendIds, canViewItem, withFlags, post, story, viewers, thumbOf };

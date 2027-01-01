@@ -5,7 +5,8 @@ const root = document.documentElement, vv = window.visualViewport;
 const typing = () => { const e = document.activeElement; return Boolean(e && (e.isContentEditable || /^(INPUT|TEXTAREA)$/.test(e.tagName))); };
 function fit() {
   let h = window.innerHeight; const missing = screen.height - h;
-  if (navigator.standalone && matchMedia("(orientation: portrait)").matches && missing > 0 && missing <= 100) h = screen.height;
+  // An installed iPhone app always fills the screen, whatever height iOS reports: after switching apps it can keep reporting the height it had with the keyboard open.
+  if (navigator.standalone && missing > 0 && window.innerWidth === screen.width && (missing <= 100 || /iPhone/.test(navigator.userAgent))) h = screen.height;
   const keys = Boolean(vv && vv.scale < 1.05 && typing() && h - vv.height > 160);
   if (keys) { h = vv.height; if (window.scrollY) window.scrollTo(0, 0); }
   root.style.setProperty("--h", Math.round(h) + "px"); root.style.setProperty("--vt", (keys ? Math.round(vv.offsetTop) : 0) + "px"); const opened = keys && !root.hasAttribute("data-keys"); root.toggleAttribute("data-keys", keys);

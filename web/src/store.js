@@ -56,7 +56,7 @@ async function deliver(m0) {
   try {
     if (m.blob && !m.uploaded) { const up = await L.upload(m.blob, p => editLocal(m, { progress: p })); editLocal(m, { uploaded: true, progress: 1, media: { ...m.media, ...up, width: up.width || m.media.width, height: up.height || m.media.height, local: m.media.local } }); m = find(); if (!m) return; }
     const { local, ...media } = m.media || {};
-    const r = await ask("send", { roomId: m.roomId, clientId: m.clientId, type: m.type, text: m.text, ...(m.media ? { media } : {}), ...(m.music ? { music: m.music } : {}), replyTo: m.replyTo?.id });
+    const r = await ask("send", { roomId: m.roomId, clientId: m.clientId, type: m.type, text: m.text, ...(m.media ? { media } : {}), ...(m.music ? { music: m.music } : {}), ...(m.share ? { share: m.share } : {}), replyTo: m.replyTo?.id });
     if (r.ok) receive({ message: { ...r.message, clientId: m.clientId } }); else if (!r.offline || m.blob) editLocal(m, { failed: r.final ? "final" : true, why: r.error });
   } catch (e) { editLocal(m, { failed: true, why: e.message }); } finally { busy.delete(m0.id); saveOutbox(); }
 }
@@ -75,7 +75,7 @@ function receive({ message: m, score, unread }) {
   if (document.visibilityState === "visible" && currentRoom() === m.roomId) { socket?.emit("read", { roomId: m.roomId }); editRoom(m.roomId, () => ({ unread: 0 })); if (m.type !== "call") L.play("message", {}); }
   else if (m.type !== "call") { L.play("message"); L.buzz([40, 30, 60]); const r = s.rooms.find(x => x.id === m.roomId); showBanner({ kind: "message", roomId: m.roomId, user: r?.members.find(u => u.id === m.userId), score: r?.score, title: r?.direct === false ? `${m.userName} · ${r.name}` : m.userName, body: summary(m) }); }
 }
-export const summary = m => (!m ? "Say hello" : m.type === "text" ? m.text : { image: "Photo", video: "Video", audio: "Voice message", music: "Song", file: "File" }[m.type] || (m.call?.missed ? "Missed call" : "Call"));
+export const summary = m => (!m ? "Say hello" : m.type === "text" || (m.type === "share" && m.text) ? m.text : m.type === "share" ? "Shared a moment" : { image: "Photo", video: "Video", audio: "Voice message", music: "Song", file: "File" }[m.type] || (m.call?.missed ? "Missed call" : "Call"));
 const showBanner = b => { if (document.visibilityState !== "visible" || s.call?.big) return; clearTimeout(bannerTimer); set({ banner: { ...b, k: Date.now() } }); bannerTimer = setTimeout(() => set({ banner: null }), 4500); };
 const typingTimers = {};
 function clearTyping(roomId, userId) { const t = { ...(s.typing[roomId] || {}) }; if (t[userId]) { delete t[userId]; set({ typing: { ...s.typing, [roomId]: t } }); } }

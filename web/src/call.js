@@ -49,13 +49,23 @@ async function check(p) {
 }
 // A phone call, Siri or another app can take the microphone away for good. Ask for it again and carry on.
 let micBusy = false;
-async function freshMic() { if (micBusy || !peerId || !local || document.hidden) return; micBusy = true; try { const mine = peerId, t = (await navigator.mediaDevices.getUserMedia({ audio: SOUND })).getAudioTracks()[0]; if (peerId !== mine || !local) return t.stop(); local.getAudioTracks().forEach(x => { x.onended = x.onmute = null; x.stop(); local.removeTrack(x); }); t.enabled = !S().call?.muted; local.addTrack(t); watchMic(); await swap("audio", t); Voice.resume(); } catch {} finally { micBusy = false; } }
+async function freshMic() { if (micBusy || !peerId || !local || document.hidden) return false; micBusy = true; try { const mine = peerId; if (micId) local.getAudioTracks().forEach(x => { x.onended = x.onmute = null; x.stop(); }); const t = (await navigator.mediaDevices.getUserMedia({ audio: micId ? { ...SOUND, deviceId: { exact: micId } } : SOUND })).getAudioTracks()[0]; if (peerId !== mine || !local) { t.stop(); return false; } local.getAudioTracks().forEach(x => { x.onended = x.onmute = null; x.stop(); local.removeTrack(x); }); t.enabled = !S().call?.muted; local.addTrack(t); watchMic(); await swap("audio", t); Voice.resume(); return true; } catch { return false; } finally { micBusy = false; } }
 function watchMic() { const t = track("audio"); if (!t) return; t.onended = freshMic; t.onmute = () => setTimeout(() => t.muted && track("audio") === t && freshMic(), 2500); }
 document.addEventListener("visibilitychange", () => { const t = !document.hidden && track("audio"); if (t && (t.readyState !== "live" || t.muted)) freshMic(); });
 const closePeer = id => { Voice.stop(id); const p = peers.get(id); if (p) { clearTimeout(p.fix); p.pc.onconnectionstatechange = null; p.pc.close(); } peers.delete(id); streams.delete(id); };
 const swap = (kind, t) => Promise.all([...peers.values()].map(p => p.pc.getTransceivers().find(x => x.receiver.track.kind === kind)?.sender.replaceTrack(t)));
 
 const SOUND = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+// Earpiece or loudspeaker. Android moves the sound with the microphone you open ("Headset earpiece" or "Speakerphone"); iPhone lets a tap point the players at the "Receiver".
+let ways = {}, micId = null;
+async function findWays() { try { const d = await navigator.mediaDevices.enumerateDevices(), by = (k, re) => d.find(x => x.kind === k && re.test(x.label))?.deviceId; ways = { ear: by("audioinput", /earpiece/i), loud: by("audioinput", /speakerphone/i), receiver: by("audiooutput", /receiver|earpiece/i) }; } catch { ways = {}; } upd({ canRoute: Boolean((ways.ear && ways.loud) || ways.receiver) }); }
+export const isPhone = /iPhone|Android.*Mobile/.test(navigator.userAgent);
+export async function speaker() {
+  const loud = S().call?.ear === true, no = () => toast(/iPhone/.test(navigator.userAgent) ? "This iPhone keeps web calls on the speaker. Update iOS, or use earphones." : "This phone doesn't let Hush change the sound. Try earphones.", true);
+  if (ways.receiver) return (await Voice.route(loud ? "" : ways.receiver)) ? upd({ ear: !loud }) : no();
+  if (!ways.ear || !ways.loud) return no();
+  const was = micId; micId = loud ? ways.loud : ways.ear; if (await freshMic()) upd({ ear: !loud }); else { micId = was; freshMic(); no(); }
+}
 async function devices(video) {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error("Calls need a secure (https) address.");
   const sound = SOUND, pic = { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };
@@ -71,7 +81,7 @@ export async function join(id, { video = false, start = false } = {}) {
   const room = S().rooms.find(r => r.id === id);
   set({ ring: null, call: { roomId: id, name: room?.name || "Call", video, camera: video, muted: false, big: true, state: start ? "calling" : "joining", peers: [], links: {} } });
   try {
-    local = await devices(video); if (peerId !== mine) { local.getTracks().forEach(t => t.stop()); return; } watchMic();
+    local = await devices(video); if (peerId !== mine) { local.getTracks().forEach(t => t.stop()); return; } watchMic(); micId = null; findWays();
     const r = await ask("call:join", { roomId: id, peerId, video: Boolean(local.getVideoTracks()[0]), start }); if (!r.ok) throw new Error(r.error); if (peerId !== mine) return;
     ice = r.ice; upd({ camera: Boolean(local.getVideoTracks()[0]) }); onUpdate(r.call); if (!r.call.answeredAt && !stopRing) stopRing = L.play("ring", { loop: true, name: "Signal" });
     lock = await navigator.wakeLock?.request("screen").catch(() => null);

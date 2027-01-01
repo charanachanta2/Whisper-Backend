@@ -5,7 +5,7 @@ import { get, post, patch, del, pick, shrink, tooBig, mediaInfo, upload, clock, 
 import { Avatar, IconBtn, Btn, Sheet, Empty, Confirm, Pickable, Row, Field, Loading, SearchBox, useLongPress, useAuto, tierOf, TIERS } from "./ui.jsx";
 import * as Call from "./call.js";
 import { InBar } from "./bar.jsx";
-import { Dial } from "./dial.jsx";
+import { Dial } from "./dial.jsx"; import { SharedCard } from "./share.jsx"; import { stopSong } from "./song.js";
 
 // ---------------------------------------------------------------- list
 const ChatRow = memo(function ChatRow({ r, me, typing, live }) {
@@ -86,6 +86,7 @@ const Msg = memo(function Msg({ m, room, me, first, last, showDay, picking, pick
             {!room.direct && !mine && first && <b className="name">{m.userName}</b>}
             {m.replyTo && <button type="button" className="quote" onClick={e => { e.stopPropagation(); onJump(m.replyTo.id); }}><b>{m.replyTo.userId === me ? "You" : m.replyTo.userName}</b><span>{m.replyTo.type === "deleted" ? "Deleted message" : m.replyTo.text || summary(m.replyTo)}</span></button>}
             {m.type === "audio" ? <Voice media={m.media} mine={mine} /> : m.media && /image|video/.test(m.type) ? <Attach m={m} onView={onView} /> : m.media ? <a className="song" href={m.media.url} target="_blank" rel="noopener noreferrer"><FileText size={20} /><span>{m.media.name || "File"}</span></a> : null}
+            {m.share && <SharedCard share={m.share} />}
             {m.music && <a className="song" href={m.music.url} target="_blank" rel="noopener noreferrer"><Music2 size={20} /><span>{m.music.title || "Song"}<small>{m.music.artist || new URL(m.music.url).hostname.replace(/^www\.|^open\./, "")}</small></span></a>}
             {m.text && m.type !== "music" && <p dir="auto"><Linked text={m.text} /></p>}
             <span className="stamp">{m.editedAt && "edited "}{clock(m.ts)}{mine && <Ticks m={m} room={room} me={me} />}</span>
@@ -162,7 +163,7 @@ function Recorder({ onDone }) {
   const [sec, setSec] = useState(0), [bars, setBars] = useState([]), r = useRef({});
   useEffect(() => { let off = false; (async () => {
     try {
-      const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); if (off) return st.getTracks().forEach(t => t.stop());
+      stopSong(); const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); if (off) return st.getTracks().forEach(t => t.stop());
       const mime = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg"].find(m => MediaRecorder.isTypeSupported(m)); const m = new MediaRecorder(st, { mimeType: mime, audioBitsPerSecond: 48000 }), parts = [], all = []; const c = new AudioContext(), an = c.createAnalyser(); an.fftSize = 512; c.createMediaStreamSource(st).connect(an); const buf = new Uint8Array(an.fftSize);
       const t0 = Date.now(), tick = setInterval(() => { an.getByteTimeDomainData(buf); let p = 0; for (const v of buf) p = Math.max(p, Math.abs(v - 128) / 128); all.push(Math.min(1, p * 1.8)); setBars(all.slice(-38)); const s = (Date.now() - t0) / 1000; setSec(s); if (s > 300) r.current.finish(true); }, 90);
       const clean = () => { clearInterval(tick); st.getTracks().forEach(t => t.stop()); c.close(); }; m.ondataavailable = e => e.data.size && parts.push(e.data); m.start(1000);

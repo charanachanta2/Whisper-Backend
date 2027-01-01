@@ -41,6 +41,7 @@ function activity(userIds, data) {
 }
 function preview(m) {
   if (m.type === "text") return m.text.slice(0, 140);
+  if (m.type === "share") return m.text ? m.text.slice(0, 140) : `Shared a ${m.share.kind}`;
   return { image: "Sent a photo", video: "Sent a video", audio: "Sent a voice message", music: `Shared ${m.music?.title || "a song"}`, call: "Call" }[m.type] || "Sent a file";
 }
 module.exports = { init, setVisible, isVisible, push, activity, preview, key: () => publicKey };

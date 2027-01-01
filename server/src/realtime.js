@@ -2,7 +2,7 @@ const { Server } = require("socket.io");
 const config = require("./config");
 const { S, touch, roomsOf } = require("./state");
 const { userFor } = require("./auth");
-const { person, settingsOf, connected } = require("./social");
+const { person, settingsOf, connected, canViewItem } = require("./social");
 const messages = require("./messages");
 const notify = require("./notify");
 const rooms = require("./rooms");
@@ -67,6 +67,9 @@ function start(server) {
       const clientId = /^[\w-]{8,64}$/.test(String(d.clientId || "")) ? String(d.clientId) : null;
       const data = { userId: me, userName: socket.user.name, type: "text", text: String(d.text || "").trim().slice(0, 4000), ...(clientId ? { clientId } : {}) };
       if (d.type === "music") { const u = String(d.music?.url || ""); if (!MUSIC.test(u) || u.length > 600) fail("That music link isn't supported."); Object.assign(data, { type: "music", music: { url: u, title: String(d.music.title || "").slice(0, 120), artist: String(d.music.artist || "").slice(0, 120), artworkUrl: null } }); }
+      else if (d.type === "share") { // a post or story sent into a chat. Only its id travels: each person sees it only if they're allowed to.
+        const kind = d.share?.kind === "story" ? "story" : "post", x = (kind === "story" ? S.stories : S.posts).get(String(d.share?.id)); if (!x || !canViewItem(me, x) || (kind === "story" && x.expiresAt <= Date.now())) fail("This isn't available any more.");
+        Object.assign(data, { type: "share", share: { kind, id: x.id, ownerId: x.userId, ownerName: S.users.get(x.userId)?.name || x.userName } }); }
       else if (d.type && d.type !== "text") { const media = cleanMedia(d.media); if (!media || !["image", "video", "audio"].includes(d.type)) fail("That file couldn't be attached."); Object.assign(data, { type: d.type, media }); }
       else if (!data.text) fail("Write a message first.");
       if (d.replyTo) { const q = await messages.get(String(d.replyTo), r.id); if (q) data.replyTo = quote(q); }

@@ -1,0 +1,22 @@
+import { useEffect, useState } from "react";
+import { Check, Lock } from "lucide-react";
+import { useStore, S, send, go, tryIt, toast, putRoom } from "./store.js"; import { get, post } from "./lib.js";
+import { Avatar, Btn, Loading, SearchBox, Sheet } from "./ui.jsx"; import { useFriends, GroupFace } from "./chat.jsx"; import { Overlays } from "./moments.jsx";
+// Send a post or story to people and groups.
+export function ShareSheet({ kind, item, onClose }) {
+  const friends = useFriends(), rooms = useStore(s => s.rooms), [q, setQ] = useState(""), [on, setOn] = useState([]), [text, setText] = useState(""), [busy, setBusy] = useState(false);
+  const rank = new Map(rooms.filter(r => r.direct && r.other).map((r, i) => [r.other.id, i])), has = s => s.toLowerCase().includes(q.trim().toLowerCase());
+  const list = friends && [...friends.filter(f => f.id !== item.userId && has(f.name + " " + f.username)).sort((a, b) => (rank.get(a.id) ?? 999) - (rank.get(b.id) ?? 999)).map(f => ({ k: "u" + f.id, user: f, name: f.name })), ...rooms.filter(r => !r.direct && has(r.name)).map(r => ({ k: "r" + r.id, room: r, name: r.name }))];
+  const ship = close => async () => { setBusy(true); let n = 0; for (const x of list ? allOf(friends, rooms).filter(x => on.includes(x.k)) : []) { const r = x.room || (await tryIt(() => post("/dm/" + x.user.id)))?.room; if (!r) continue; if (!x.room) putRoom(r); send(r.id, { type: "share", share: { kind, id: item.id, ownerId: item.userId, ownerName: item.author.name }, text: text.trim() }); n++; } setBusy(false); if (n) { toast(n === 1 ? "Sent" : `Sent to ${n} chats`); close(); } };
+  return <Sheet title="Share" tall onClose={onClose}>{close => <div className="sharer"><SearchBox value={q} onChange={setQ} placeholder="Search" />{!list ? <Loading /> : list.length ? <div className="sgrid">{list.map(x => { const sel = on.includes(x.k); return <button type="button" key={x.k} role="checkbox" aria-checked={sel} className={sel ? "on" : ""} onClick={() => setOn(sel ? on.filter(i => i !== x.k) : [...on, x.k])}><span className="sface">{x.user ? <Avatar user={x.user} size={68} /> : <GroupFace room={x.room} size={68} />}{sel && <i><Check size={14} strokeWidth={3.2} /></i>}</span><b>{x.name}</b></button>; })}</div> : <p className="soft mid">{q ? "Nobody by that name." : "When you and a friend follow each other, you can share with them here."}</p>}
+    {item.audience && <p className="soft note"><Lock size={13} /> Only the people you chose can open it.</p>}{on.length > 0 && <div className="sendbox"><input value={text} maxLength={500} placeholder="Write a message" aria-label="Write a message" onChange={e => setText(e.target.value)} /><Btn busy={busy} onClick={ship(close)}>{on.length > 1 ? "Send separately" : "Send"}</Btn></div>}</div>}</Sheet>;
+}
+const allOf = (friends, rooms) => [...friends.map(f => ({ k: "u" + f.id, user: f })), ...rooms.filter(r => !r.direct).map(r => ({ k: "r" + r.id, room: r }))];
+// How a shared post or story looks inside a chat. It's fetched by whoever is looking, so it only shows to people allowed to see it.
+const seen = new Map();
+export function SharedCard({ share }) {
+  const k = S().me.id + share.kind + share.id, [d, setD] = useState(seen.get(k)); useEffect(() => { let off = false; get(`/${share.kind === "story" ? "stories" : "posts"}/${share.id}`).then(r => { const x = r.post || r.story; seen.set(k, x); if (!off) setD(x); }).catch(e => { if (e.status === 404) { seen.set(k, null); if (!off) setD(null); } }); return () => { off = true; }; }, [k]);
+  if (d === null) return <div className="shared gone"><Lock size={16} /><span>{share.kind === "story" ? "This story has ended or isn't shared with you." : `This post isn't available. You may need to be connected to ${share.ownerName}.`}</span></div>;
+  if (!d) return <div className="shared wait" />; const v = d.media?.mime?.startsWith("video/");
+  return <button type="button" className="shared" onClick={e => { e.stopPropagation(); share.kind === "story" ? go("story", { groups: [{ user: d.author, items: [d] }], at: 0 }) : go("post", { id: d.id }); }}><span className="shh"><Avatar user={d.author} size={26} /><b>{d.author.name}</b></span>{d.media ? <span className="shm">{v ? <video src={d.media.url + "#t=0.1"} muted playsInline preload="metadata" /> : <img src={d.media.thumbUrl || d.media.url} alt="" loading="lazy" />}<Overlays list={d.overlays} /></span> : null}{d.text && <span className={"sht " + (d.media ? "" : "only")}>{d.text}</span>}</button>;
+}
