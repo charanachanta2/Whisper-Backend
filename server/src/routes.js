@@ -99,31 +99,34 @@ module.exports = function routes(io) {
   const visibleUser = (me, id) => { const u = soc.active(id); if (!u || !soc.canSeeAccount(me, u)) throw bad("This account isn't available.", 404); return u; };
   const seen = (me, ids) => [...ids].map(soc.active).filter(u => u && u.id !== me && soc.canSeeAccount(me, u));
   r.get("/people/search", h(req => { const q = str(req.query.q, 60).toLowerCase(); if (!q) return { users: [] }; const out = []; for (const u of S.users.values()) { if (u.id !== req.user.id && u.active !== false && (u.username.includes(q) || u.name.toLowerCase().includes(q)) && soc.canSeeAccount(req.user.id, u)) out.push(soc.withFlags(req.user.id, u)); if (out.length >= 30) break; } return { users: out }; }));
-// People who follow you and are waiting for you to follow back. Nobody else is suggested: you find people by searching.
+  // Follow requests waiting for your answer. Nobody else is suggested: you find people by searching.
   r.get("/people/suggested", h(req => { const me = req.user.id, mine = followingOf(me); return { users: seen(me, [...followersOf(me)].filter(x => !mine.has(x))).slice(0, 50).map(u => soc.withFlags(me, u)) }; }));
   // People you follow who follow you back: for the "only share with" list, mentions, and adding to groups.
   r.get("/people/friends", h(req => ({ users: [...soc.friendIds(req.user.id)].map(soc.active).filter(Boolean).map(u => soc.withFlags(req.user.id, u)).sort((a, b) => a.name.localeCompare(b.name)) })));
   r.get("/people/:id", h(req => {
     const me = req.user.id, u = visibleUser(me, req.params.id), dm = rooms.findDm(me, u.id);
-    return { user: { ...soc.withFlags(me, u), bio: u.bio || "", isMe: u.id === me }, followers: followersOf(u.id).size, following: followingOf(u.id).size, score: u.id !== me && dm ? dm.score || 0 : 0, postsHidden: u.id !== me && !soc.connected(me, u.id), posts: [...S.posts.values()].filter(p => p.userId === u.id && soc.canViewItem(me, p)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100).map(p => soc.post(p, me)) };
+    return { user: { ...soc.withFlags(me, u), bio: u.bio || "", isMe: u.id === me }, followers: soc.friendIds(u.id).size, following: soc.friendIds(u.id).size, score: u.id !== me && dm ? dm.score || 0 : 0, postsHidden: u.id !== me && !soc.connected(me, u.id), posts: [...S.posts.values()].filter(p => p.userId === u.id && soc.canViewItem(me, p)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100).map(p => soc.post(p, me)) };
   }));
-  r.get("/connections", h(req => { const me = req.user.id, f = s => seen(me, s).map(u => soc.withFlags(me, u)); return { followers: f(followersOf(me)), following: f(followingOf(me)) }; }));
+  r.get("/connections", h(req => { const me = req.user.id, f = s => seen(me, s).map(u => soc.withFlags(me, u)); return { followers: f(soc.friendIds(me)), following: f(followingOf(me)) }; }));
   // Their chat opens or closes for writing, and the feed changes.
   const pairChanged = (a, b) => { const x = rooms.findDm(a, b); if (x) tell(x); for (const u of [a, b]) io.to(`u:${u}`).emit("feed", { kind: "people" }); };
-  // A follow is accepted by itself: both people follow each other at once. The exception is someone you unfollowed or removed: they can't undo that by following again.
-  const noAuto = (u, other) => { if (!u.noAuto?.includes(other)) { u.noAuto = [...(u.noAuto || []), other].slice(-1000); touch("users", u); } };
+  // A follow is a request until the other person accepts. Stored as one direction (waiting) or both (connected).
+  // noAuto: people you rejected or removed. They can ask again, but it sits in the list without an alert.
+  const link = (a, b) => put("follows", { id: `${a}>${b}`, a, b, createdAt: new Date().toISOString() }), unlink = (a, b) => { remove("follows", `${a}>${b}`); for (const n of notesOf(b)) if (n.tag === `follow-${a}` && n.request) remove("notifications", n.id); };
+  const part = (a, b) => { unlink(a, b); unlink(b, a); safe.unshare(a, b); setImmediate(party.recheck); pairChanged(a, b); };
   r.post("/people/:id/follow", h(req => {
     const me = req.user.id, u = visibleUser(me, req.params.id); if (u.id === me) throw bad("That's you.");
     if (!soc.isFollowing(me, u.id)) {
-      const link = (a, b) => put("follows", { id: `${a}>${b}`, a, b, createdAt: new Date().toISOString() }); let back = soc.isFollowing(u.id, me); const had = back;
-      link(me, u.id); if (req.user.noAuto?.includes(u.id)) { req.user.noAuto = req.user.noAuto.filter(x => x !== u.id); touch("users", req.user); }
-      if (!back && !u.noAuto?.includes(me)) { link(u.id, me); back = true; }
-      notify.activity([u.id], { kind: "follow", title: had ? "Followed you back" : "New follower", body: had ? `${req.user.name} followed you back` : back ? `${req.user.name} followed you. You're connected now.` : `${req.user.name} started following you`, tag: `follow-${me}`, actorId: me }); pairChanged(me, u.id);
+      const accepting = soc.isFollowing(u.id, me); link(me, u.id); if (req.user.noAuto?.includes(u.id)) { req.user.noAuto = req.user.noAuto.filter(x => x !== u.id); touch("users", req.user); }
+      for (const n of notesOf(me)) if (n.tag === `follow-${u.id}` && n.request) { n.request = false; n.read = true; n.body = `You and ${u.name} are connected`; touch("notifications", n); }
+      if (accepting) notify.activity([u.id], { kind: "follow", title: "Request accepted", body: `${req.user.name} accepted your follow request`, tag: `follow-${me}`, actorId: me, request: false });
+      else if (!u.noAuto?.includes(me)) notify.activity([u.id], { kind: "follow", title: "Follow request", body: `${req.user.name} wants to follow you`, tag: `follow-${me}`, actorId: me, request: true });
+      pairChanged(me, u.id);
     }
     return { user: soc.withFlags(me, u) };
   }));
-  r.delete("/people/:id/follow", h(req => { if (S.follows.has(`${req.user.id}>${req.params.id}`)) noAuto(req.user, req.params.id); safe.unshare(req.user.id, req.params.id); setImmediate(party.recheck); remove("follows", `${req.user.id}>${req.params.id}`); pairChanged(req.user.id, req.params.id); const u = S.users.get(req.params.id); return { user: u ? soc.withFlags(req.user.id, u) : null }; }));
-  r.delete("/followers/:id", h(req => { noAuto(req.user, req.params.id); safe.unshare(req.user.id, req.params.id); setImmediate(party.recheck); remove("follows", `${req.params.id}>${req.user.id}`); remove("follows", `${req.user.id}>${req.params.id}`); pairChanged(req.user.id, req.params.id); }));
+  r.delete("/people/:id/follow", h(req => { const me = req.user.id, id = req.params.id; if (soc.connected(me, id)) part(me, id); else { unlink(me, id); pairChanged(me, id); } const u = S.users.get(id); return { user: u ? soc.withFlags(me, u) : null }; }));
+  r.delete("/followers/:id", h(req => { const me = req.user, id = req.params.id, u = S.users.get(id); if (u && !me.noAuto?.includes(id)) { me.noAuto = [...(me.noAuto || []), id].slice(-1000); touch("users", me); } part(me.id, id); return { user: u ? soc.withFlags(me.id, u) : null }; }));
 
   // ---- Chats
   const myRoom = req => { const x = S.rooms.get(req.params.id); if (!rooms.member(x, req.user.id)) throw bad("Chat not found.", 404); return x; };
@@ -229,7 +232,7 @@ module.exports = function routes(io) {
   const musicDown = () => bad("Music isn't available right now. Try again in a moment.", 502);
   r.get("/music/search", h(async req => { try { return { tracks: await music.searchTracks(str(req.query.q, 100), 120) }; } catch (_) { throw musicDown(); } }));
   r.get("/music/browse", h(async req => { try { const g = str(req.query.genre, 40); return { genres: music.GENRES, tracks: g ? await music.trendingTracks({ genre: g, limit: 120 }) : await music.suggestTracks({ posts: [...S.posts.values()], stories: [...S.stories.values()] }, req.user.id, followingOf(req.user.id), 120) }; } catch (_) { throw musicDown(); } }));
-  const noteView = n => { const a = n.actorId && S.users.get(n.actorId); return { ...n, actor: a ? soc.person(a) : null }; };
+  const noteView = n => { const a = n.actorId && S.users.get(n.actorId); return { ...n, actor: a ? (n.request ? soc.withFlags(n.userId, a) : soc.person(a)) : null }; };
   r.get("/activity", h(req => { const l = notesOf(req.user.id).filter(n => n.kind !== "message").sort((a, b) => b.createdAt.localeCompare(a.createdAt)); return { items: l.slice(0, 100).map(noteView), unread: l.filter(n => !n.read).length }; }));
   r.post("/activity/read", h(req => { for (const n of notesOf(req.user.id)) if (!n.read) { n.read = true; touch("notifications", n); } }));
   r.delete("/activity", h(req => { for (const n of notesOf(req.user.id)) remove("notifications", n.id); }));

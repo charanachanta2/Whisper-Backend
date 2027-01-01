@@ -116,7 +116,7 @@ test("changing the password signs out every other device", async () => {
   const old = U.bala.token; assert.equal((await call("POST", "/me/password", { token: old, body: { current: "nope", next: "newpassword" } })).status, 403);
   const r = await call("POST", "/me/password", { token: old, body: { current: "password1", next: "newpassword" } }); assert.equal(r.status, 200); assert.equal((await call("GET", "/me", { token: old })).status, 401); assert.equal((await call("GET", "/me", { token: r.token })).status, 200); await until(() => !B.connected); U.bala.token = r.token;
 });
-test("nobody is told who joined; following connects both at once; unfollowing closes it and can't be undone by the other person", async () => {
+test("nobody is told who joined; a follow waits until it's accepted; rejecting is silent; unfollowing closes it for both", async () => {
   const o = await sock(U.owner); const inv = async n => join(n, (await call("POST", "/invites", { token: U.owner.token, body: {} })).code);
   const x = await inv("ravi"), y = await inv("sita"); await new Promise(r => setTimeout(r, 120)); assert.ok(!o.got.some(([e, d]) => e !== "presence" && JSON.stringify(d).includes(x.id)), "the host hears nothing");
   assert.deepEqual((await call("GET", "/connections", { token: x.token })), { status: 200, followers: [], following: [] }); assert.equal((await call("GET", "/people/suggested", { token: x.token })).users.length, 0);
@@ -124,13 +124,15 @@ test("nobody is told who joined; following connects both at once; unfollowing cl
   const p = (await call("POST", "/posts", { token: y.token, body: { text: "only for friends", clientId: "share-0001" } })).post; assert.equal((await call("POST", "/posts", { token: y.token, body: { text: "only for friends", clientId: "share-0001" } })).post.id, p.id, "sent twice, shared once");
   const sees = async () => (await call("GET", "/posts", { token: x.token })).posts.some(q => q.id === p.id);
   assert.equal(await sees(), false); assert.equal((await call("POST", `/dm/${y.id}`, { token: x.token })).status, 403);
-  const f = await call("POST", `/people/${y.id}/follow`, { token: x.token }); assert.deepEqual([f.user.followedByMe, f.user.followsMe], [true, true]); assert.equal(await sees(), true); assert.match((await call("GET", "/activity", { token: y.token })).items[0].body, /connected now/);
+  const ask = () => call("POST", `/people/${y.id}/follow`, { token: x.token }), waiting = async () => (await call("GET", "/people/suggested", { token: y.token })).users.map(u => u.id), bell = async k => (await call("GET", "/activity", { token: k.token })).items;
+  let f = await ask(); assert.deepEqual([f.user.followedByMe, f.user.followsMe], [true, false]); assert.equal(await sees(), false); assert.equal((await call("POST", `/dm/${y.id}`, { token: x.token })).status, 403); assert.deepEqual(await waiting(), [x.id]); assert.match((await bell(y))[0].body, /wants to follow/); assert.equal((await bell(y))[0].actor.followsMe, true); assert.equal((await call("GET", "/connections", { token: y.token })).followers.length, 0);
+  await call("DELETE", `/people/${y.id}/follow`, { token: x.token }); assert.deepEqual(await waiting(), []); assert.equal((await bell(y)).length, 0, "taking a request back removes the alert");
+  await ask(); await call("DELETE", `/followers/${x.id}`, { token: y.token }); assert.deepEqual(await waiting(), []); assert.equal((await bell(x)).length, 0, "nobody is told about a rejection"); await ask(); assert.deepEqual(await waiting(), [x.id]); assert.equal((await bell(y)).length, 0, "asking again after a rejection is quiet");
+  f = await call("POST", `/people/${x.id}/follow`, { token: y.token }); assert.deepEqual([f.user.followedByMe, f.user.followsMe], [true, true]); assert.equal(await sees(), true); assert.match((await bell(x))[0].body, /accepted your follow request/);
   const r = (await call("POST", `/dm/${y.id}`, { token: x.token })).room; assert.equal(r.canWrite, true);
   const sx = await sock(x); assert.equal((await sx.ask("send", { roomId: r.id, type: "text", text: "hi" })).ok, true);
   await call("DELETE", `/people/${x.id}/follow`, { token: y.token }); await seen(sx, "room", d => d.canWrite === false); assert.equal((await sx.ask("send", { roomId: r.id, type: "text", text: "hello?" })).ok, false); assert.equal((await sx.ask("call:join", { roomId: r.id, peerId: "peer-00001", start: true })).ok, false); assert.equal(await sees(), false);
-  // x can't force it open again: y has to follow
-  await call("DELETE", `/people/${y.id}/follow`, { token: x.token }); await call("POST", `/people/${y.id}/follow`, { token: x.token }); assert.equal(await sees(), false); assert.deepEqual((await call("GET", "/people/suggested", { token: y.token })).users.map(u => u.id), [x.id]);
-  await call("POST", `/people/${x.id}/follow`, { token: y.token }); assert.equal(await sees(), true); await call("DELETE", `/followers/${x.id}`, { token: y.token }); await call("POST", `/people/${y.id}/follow`, { token: x.token }); assert.equal(await sees(), false, "removed followers stay removed");
+  assert.deepEqual(await waiting(), [], "unfollowing doesn't leave a request behind"); assert.deepEqual((await call("GET", "/connections", { token: x.token })), { status: 200, followers: [], following: [] });
 });
 test("private notifications: only for the person who turned it on, only in that chat", async () => {
   const notify = require("../src/notify"), real = notify.push, got = []; notify.push = (ids, build) => { for (const u of ids) got.push([u, build(u)]); return Promise.resolve(); };
