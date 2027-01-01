@@ -97,3 +97,10 @@ body{font-feature-settings:"ss01","cv11";letter-spacing:-.006em}h1,h2,h3{letter-
 .toast{bottom:auto;top:calc(var(--vt) + var(--h) - var(--sb) - 96px);translate:-50% -100%}
 /* rows fade out before they reach the bar */
 .home{-webkit-mask-image:linear-gradient(#000 calc(100% - var(--sb) - 112px),transparent calc(100% - var(--sb) - 72px));mask-image:linear-gradient(#000 calc(100% - var(--sb) - 112px),transparent calc(100% - var(--sb) - 72px))}
+/* pages side by side: see pager.jsx */
+.pager{position:absolute;inset:0;overflow:hidden;overflow:clip;transition:transform .4s var(--ease),opacity .3s}
+.home{animation:none;transition:none;touch-action:pan-y;background:var(--ink)}.dial{touch-action:pan-y}.slivers{touch-action:pan-x pan-y}
+.deep .pager{transform:scale(.96);opacity:0;pointer-events:none}.deep .home{transform:none;opacity:1}
+/* comments: the list fills the sheet and the box stays at the bottom, round */
+.sb:has(>.comments){display:flex;flex-direction:column}.comments{flex:1 0 auto;align-content:start;padding-bottom:18px}.comments:has(>.mid){align-content:center}
+.composer.inset{border-radius:30px;padding:5px;align-items:center;box-shadow:none;background:#222226;bottom:0}[data-theme=light] .composer.inset{background:#f1f1f3}.composer.inset input:not([type=range]){min-width:0;padding-left:16px}.composer.inset .ib{width:44px;height:44px}
