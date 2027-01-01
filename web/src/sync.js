@@ -19,7 +19,7 @@ function tube(box, on) {
   return {
     load(x, t) { box.hidden = false; if (!p) { id = x.video; return make(x.video, t).catch(e => on.error(e.message)); } id = x.video; state = -1; p.loadVideoById({ videoId: id, startSeconds: t }); },
     ready: () => ready, playing: () => state === 1, waiting: () => state === 3, idle: () => state === -1 || state === 5, play: () => p?.playVideo?.(), pause: () => p?.pauseVideo?.(), seek: t => p?.seekTo?.(t, true), time: () => p?.getCurrentTime?.() || 0,
-    length: () => (p?.getVideoData?.().isLive ? 0 : p?.getDuration?.() || 0), live: () => Boolean(p?.getVideoData?.().isLive), nudge() {}, stop() { box.hidden = true; if (ready) p.stopVideo?.(); }, end() { dead = true; try { p?.destroy(); } catch {} box.replaceChildren(); },
+    length: () => (p?.getVideoData?.().isLive ? 0 : p?.getDuration?.() || 0), live: () => Boolean(p?.getVideoData?.().isLive), nudge() {}, loud: v => ready && p.setVolume?.(v * 100), stop() { box.hidden = true; if (ready) p.stopVideo?.(); }, end() { dead = true; try { p?.destroy(); } catch {} box.replaceChildren(); },
   };
 }
 function own(el, on) {
@@ -28,7 +28,7 @@ function own(el, on) {
   return {
     load(x, t) { el.hidden = false; has = true; el.src = x.url; el.load(); const go = () => { if (t > 0.3) el.currentTime = t; }; el.addEventListener("loadedmetadata", go, { once: true }); },
     ready: () => has && el.readyState >= 1, playing: () => !el.paused && !el.ended, waiting: () => el.readyState < 3, idle: () => false, play: () => el.play().catch(e => e.name === "NotAllowedError" && on.blocked()), pause: () => el.pause(), seek: t => (el.currentTime = t), time: () => el.currentTime,
-    length: () => (Number.isFinite(el.duration) ? el.duration : 0), live: () => false, nudge: r => { if (el.playbackRate !== r) el.playbackRate = r; }, stop() { el.hidden = true; if (!has) return; has = false; el.pause(); el.removeAttribute("src"); el.load(); }, end() { for (const k in evs) el.removeEventListener(k, evs[k]); this.stop(); },
+    length: () => (Number.isFinite(el.duration) ? el.duration : 0), live: () => false, nudge: r => { if (el.playbackRate !== r) el.playbackRate = r; }, loud: v => (el.volume = v), stop() { el.hidden = true; if (!has) return; has = false; el.pause(); el.removeAttribute("src"); el.load(); }, end() { for (const k in evs) el.removeEventListener(k, evs[k]); this.stop(); },
   };
 }
 export function follow({ box, el, tell }) {
@@ -63,5 +63,5 @@ export function follow({ box, el, tell }) {
     asked = Date.now(); u.seek(w + lag);
   }
   const t = setInterval(tick, 400), back = () => { if (!document.hidden) { mine(2500); rest = Date.now() + 600; setClock().then(tick); } }; document.addEventListener("visibilitychange", back); setClock().then(tick); const c = setInterval(setClock, 60e3);
-  return { tick, catchUp() { held = blocked = false; bad = null; mine(2500); rest = Date.now() + 800; use().play(); show(); }, end() { clearInterval(t); clearInterval(c); document.removeEventListener("visibilitychange", back); yt.end(); file.end(); } };
+  return { tick, loud(v) { yt.loud(v); file.loud(v); }, catchUp() { held = blocked = false; bad = null; mine(2500); rest = Date.now() + 800; use().play(); show(); }, end() { clearInterval(t); clearInterval(c); document.removeEventListener("visibilitychange", back); yt.end(); file.end(); } };
 }

@@ -91,8 +91,8 @@ const badge = () => { const n = s.rooms.reduce((a, r) => a + (r.unread || 0), 0)
 document.addEventListener("visibilitychange", () => { if (s.me) { if (document.visibilityState === "visible" && socket && !socket.connected) socket.connect(); seen(); } });
 addEventListener("online", () => socket && !socket.connected && socket.connect());
 
-export async function joinParty(id) { const r = await ask("party:join", { id }); if (r.ok) set({ party: { ...r.party, heard: performance.now() }, partyChat: r.chat, partySearch: r.search }); else if (!r.offline) { toast(r.error, true); if (s.party?.id === id) set({ party: { ...s.party, gone: true } }); } return r; }
-export const leaveParty = id => { if (s.party?.id === id) { ask("party:leave", { id }); set({ party: null, partyChat: [] }); } };
+export async function joinParty(id) { const r = await ask("party:join", { id }); if (r.ok) set({ calls: { ...s.calls, [id]: r.voice || undefined }, party: { ...r.party, heard: performance.now() }, partyChat: r.chat, partySearch: r.search }); else if (!r.offline) { toast(r.error, true); if (s.party?.id === id) set({ party: { ...s.party, gone: true } }); } return r; }
+export const leaveParty = id => { if (s.party?.id === id) { if (s.call?.party && s.call.roomId === id) Call.leave(); ask("party:leave", { id }); set({ party: null, partyChat: [] }); } };
 // ---- Accounts
 const saveAccounts = a => { disk.set("accounts", a); set({ accounts: a }); };
 export const setMe = user => { set({ me: user }); saveAccounts(s.accounts.map(a => (a.user.id === user.id ? { ...a, user } : a))); };
@@ -116,7 +116,7 @@ export async function refresh() { await Promise.allSettled([loadRooms(), get("/m
 let first = true;
 function wire(k) {
   first = true;
-  k.on("connect", () => { set({ online: true }); seen(); flush(); Call.rejoin(); ask("parties", {}).then(r => r.ok && set({ parties: r.parties })); if (s.party && !s.party.gone) joinParty(s.party.id); if (!first) { refresh(); const r = currentRoom(); if (r) loadRoom(r); set({ feed: s.feed + 1 }); } first = false; });
+  k.on("connect", () => { set({ online: true }); seen(); flush(); ask("parties", {}).then(r => r.ok && set({ parties: r.parties })); (s.party && !s.party.gone ? joinParty(s.party.id) : Promise.resolve()).then(() => Call.rejoin()); if (!first) { refresh(); const r = currentRoom(); if (r) loadRoom(r); set({ feed: s.feed + 1 }); } first = false; });
   k.on("disconnect", why => { set({ online: false }); if (why === "io server disconnect") setTimeout(() => socket === k && get("/me").then(() => k.connect()).catch(() => {}), 500); });
   k.on("connect_error", e => { set({ online: false }); if (e.message === "unauthorized") get("/me").catch(() => {}); });
   k.on("msg", receive);

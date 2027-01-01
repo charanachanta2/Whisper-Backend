@@ -4,7 +4,7 @@ let sink = "", free = [], used = new Map(), box = null, onBlocked = () => {};
 const make = () => { const a = document.createElement("audio"); a.autoplay = true; a.setAttribute("playsinline", ""); box ||= document.body.appendChild(Object.assign(document.createElement("div"), { hidden: true })); box.append(a); return a; };
 const session = type => { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch {} };
 // Called straight from the tap that starts or answers a call: players touched by a tap are allowed to make sound later.
-export function prepare(blocked) { onBlocked = blocked; session("play-and-record"); while (free.length < 5) free.push(make()); for (const a of free) { a.srcObject = new MediaStream(); a.play().catch(() => {}); } }
+export function prepare(blocked) { onBlocked = blocked; session("play-and-record"); while (free.length < 7) free.push(make()); for (const a of free) { a.srcObject = new MediaStream(); a.play().catch(() => {}); } }
 async function start(id) { const u = used.get(id); if (!u) return; try { await u.el.play(); u.error = null; } catch (e) { if (e.name === "AbortError") return; u.error = e.name; } onBlocked([...used.values()].some(x => x.error)); }
 export function play(id, track) {
   let u = used.get(id); if (!u) used.set(id, (u = { el: free.pop() || make(), error: null }));

@@ -239,3 +239,11 @@ test("rooms: files from a phone play on everyone's, MKV is repacked, and everyth
   await until(() => P.parties.get(id).list[0]?.title !== "My film", 9000); assert.equal((await fetch(base + f.url)).status, 404, "a finished file is deleted"); await until(() => onDisk() === 3);
   A.close(); await until(() => !P.parties.size, 2500); await until(() => onDisk() === 0); assert.equal(P.files.size, 0); assert.equal((await fetch(base + k.url)).status, 404);
 });
+test("rooms: voice chat never rings or gets logged, only people inside can talk, and it ends with the room", async () => {
+  const P = require("../src/party"), C = require("../src/calls"), A = await sock(U.asha), B = await sock(U.bala), R = await sock(U.ravi), { id } = await A.ask("party:start", { kind: "music" }), v = (s, p) => s.ask("call:join", { roomId: id, peerId: p, start: true });
+  await A.ask("party:join", { id }); assert.equal((await v(R, "peer-ravi-1")).ok, false, "not inside the room"); const a = await v(A, "peer-asha-1"); assert.ok(a.ok, a.error); assert.ok(a.call.answeredAt); assert.equal(a.call.video, false);
+  const j = await B.ask("party:join", { id }); assert.equal(j.voice.peers.length, 1); assert.ok((await v(B, "peer-bala-1")).ok); await seen(A, "call:update", c => c.peers.length === 2); assert.ok((await A.ask("call:signal", { roomId: id, peerId: "peer-asha-1", to: "peer-bala-1", data: { ice: 1 } })).ok); assert.equal((await seen(B, "call:signal")).from, "peer-asha-1");
+  assert.ok(![A, B, R].some(s => s.got.some(([e]) => e === "call:ring" || e === "msg"))); assert.ok(!R.got.some(([e]) => e.startsWith("call:")));
+  await B.ask("party:leave", { id }); await seen(B, "call:end"); assert.equal(C.calls.get(id).peers.size, 1); await A.ask("call:leave", { roomId: id, peerId: "peer-asha-1" }); assert.equal(C.calls.has(id), false); assert.equal(P.parties.has(id), true, "the room goes on");
+  await v(A, "peer-asha-2"); await A.ask("party:act", { id, act: "end" }); await seen(A, "call:end", d => d.reason === "room"); assert.equal(C.calls.size, 0); [A, B, R].forEach(s => s.close());
+});

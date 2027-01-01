@@ -75,11 +75,12 @@ async function devices(video) {
     throw new Error(e.name === "NotAllowedError" ? "Hush can't use your microphone or camera. Allow it in your browser or phone settings, then call again." : "No microphone was found.");
   }
 }
-export async function join(id, { video = false, start = false } = {}) {
-  if (peerId) return roomId === id ? upd({ big: true }) : toast("You're already in a call.");
+export async function join(id, { video = false, start = false, party = false } = {}) {
+  if (peerId && S().call?.party && roomId !== id) leave(); // a real call takes over from a room's voice chat
+  if (peerId) return roomId === id ? !party && upd({ big: true }) : toast("You're already in a call.");
   quiet(); Voice.prepare(silent => S().call && Boolean(S().call.silent) !== silent && upd({ silent })); peerId = L.uid(); roomId = id; const mine = peerId; facing = "user";
   const room = S().rooms.find(r => r.id === id);
-  set({ ring: null, call: { roomId: id, name: room?.name || "Call", video, camera: video, muted: false, big: true, state: start ? "calling" : "joining", peers: [], links: {} } });
+  set({ ring: null, call: { roomId: id, name: room?.name || "Call", video, camera: video, muted: false, big: !party, party, state: start ? "calling" : "joining", peers: [], links: {} } });
   try {
     local = await devices(video); if (peerId !== mine) { local.getTracks().forEach(t => t.stop()); return; } watchMic(); micId = null; findWays();
     const r = await ask("call:join", { roomId: id, peerId, video: Boolean(local.getVideoTracks()[0]), start }); if (!r.ok) throw new Error(r.error); if (peerId !== mine) return;
@@ -108,14 +109,14 @@ export async function share() {
 }
 function onUpdate(c) {
   set(s => ({ calls: { ...s.calls, [c.roomId]: c } })); if (c.roomId !== roomId || !peerId) return;
-  const others = c.peers.filter(p => p.peerId !== peerId), ids = new Set(others.map(p => p.peerId)); if (c.answeredAt) quiet();
+  const others = c.peers.filter(p => p.peerId !== peerId), ids = new Set(others.map(p => p.peerId)); if (c.answeredAt && !S().ring) quiet();
   upd({ peers: others, answeredAt: c.answeredAt, state: c.answeredAt ? "live" : "ringing" }); others.forEach(p => peer(p.peerId)); [...peers.keys()].filter(i => !ids.has(i)).forEach(closePeer); bump();
 }
 export function wire(k) {
-  k.on("call:ring", r => { if (peerId) return; if (S().ring?.callId === r.callId) return; quiet(); set({ ring: r }); stopRing = L.play("ring", { loop: true }); const v = () => L.buzz([500, 250, 500]); v(); statTimer = setInterval(v, 2400); });
+  k.on("call:ring", r => { if (peerId && !S().call?.party) return; if (S().ring?.callId === r.callId) return; quiet(); set({ ring: r }); stopRing = L.play("ring", { loop: true }); const v = () => L.buzz([500, 250, 500]); v(); statTimer = setInterval(v, 2400); });
   k.on("call:stopring", ({ roomId: r }) => { if (S().ring?.roomId === r) { quiet(); set({ ring: null }); } });
   k.on("call:update", onUpdate); k.on("call:signal", onSignal);
   k.on("call:moved", ({ roomId: r }) => r === roomId && end("This call moved to your other device."));
-  k.on("call:end", ({ roomId: r, reason }) => { set(s => { const c = { ...s.calls }; delete c[r]; return { calls: c }; }); if (S().ring?.roomId === r) { quiet(); set({ ring: null }); } if (r === roomId) end({ declined: "They can't talk right now.", "no-answer": "No answer." }[reason] || "Call ended."); });
+  k.on("call:end", ({ roomId: r, reason }) => { set(s => { const c = { ...s.calls }; delete c[r]; return { calls: c }; }); if (S().ring?.roomId === r) { quiet(); set({ ring: null }); } if (r === roomId) end(reason === "room" ? null : { declined: "They can't talk right now.", "no-answer": "No answer." }[reason] || "Call ended."); });
 }
 export const hear = () => Voice.resume();

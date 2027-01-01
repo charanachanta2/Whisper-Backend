@@ -3,11 +3,13 @@
 // Rooms live in memory and are gone when the last person leaves, together with every file that was added from a phone.
 const fs = require("fs"), path = require("path"), crypto = require("crypto"), { spawn } = require("child_process"), { pipeline } = require("stream/promises"), { Transform } = require("stream");
 const config = require("./config"), soc = require("./social"), rooms = require("./rooms"), notify = require("./notify"), youtube = require("./youtube"), { ffmpegPath } = require("./media");
+const calls = require("./calls");
 const DIR = path.join(config.dataDir, "rooms"), MB = 1024 ** 2, CHUNK = 4 * MB, MAX_FILE = (Number(process.env.ROOM_FILE_MB) || 2048) * MB, MAX_ALL = (Number(process.env.ROOM_TOTAL_MB) || 12288) * MB;
 const LEAD = 1200, EMPTY_MS = Number(process.env.ROOM_EMPTY_MS) || 90e3, IDLE_UPLOAD = 30 * 60e3, PLAYED_MS = Number(process.env.ROOM_PLAYED_MS) || 5 * 60e3, FORGOTTEN_MS = 2 * 3600e3, MAX_LIST = 60;
 fs.rmSync(DIR, { recursive: true, force: true }); fs.mkdirSync(DIR, { recursive: true });
 const parties = new Map(), files = new Map(), uploads = new Map(); // files: token -> { path, type, party }
 let io = null;
+calls.use(id => { const p = parties.get(id); return p ? { id: p.id, party: true, direct: false, name: p.name, members: [...p.people.keys()] } : null; });
 const fail = (m, status = 400) => Object.assign(new Error(m), { soft: true, status });
 const rid = n => crypto.randomBytes(n).toString("hex");
 
@@ -33,12 +35,13 @@ function append(p, item) { p.list.push(item); if (!cur(p) || p.done) play(p, p.l
 setInterval(() => { for (const p of parties.values()) if (!p.playing && Date.now() - p.used > FORGOTTEN_MS) close(p); }, 10 * 60e3).unref();
 const dropFile = token => { const f = files.get(token); if (!f) return; files.delete(token); fs.rm(f.path, { force: true }, () => {}); };
 function close(p) {
-  if (!parties.delete(p.id)) return; clearTimeout(p.timer); clearTimeout(p.empty);
+  if (!parties.has(p.id)) return; calls.out(io, p.id); parties.delete(p.id); clearTimeout(p.timer); clearTimeout(p.empty);
   for (const [k, u] of uploads) if (u.party === p.id) cancel(k); for (const [t, f] of files) if (f.party === p.id) dropFile(t);
   io?.to(`p:${p.id}`).emit("party:gone", { id: p.id }); io?.in(`p:${p.id}`).socketsLeave(`p:${p.id}`); lobby();
 }
-function leave(p, u, sid) {
-  const s = p.people.get(u); if (!s?.delete(sid)) return; if (s.size) return; p.people.delete(u);
+// A phone that only lost its signal keeps its place in the voice chat for a few seconds (calls.js waits for it).
+function leave(p, u, sid, lost) {
+  const s = p.people.get(u); if (!s?.delete(sid)) return; if (s.size) return; if (!lost) calls.out(io, p.id, u); p.people.delete(u);
   if (!p.people.size) { clearTimeout(p.empty); p.empty = setTimeout(() => !p.people.size && close(p), EMPTY_MS); }
   send(p);
 }
@@ -62,7 +65,7 @@ function attach(server, socket, on) {
   });
   on("party:join", ({ id }) => {
     const p = get(id, me); for (const o of parties.values()) if (o !== p) { leave(o, me, socket.id); socket.leave(`p:${o.id}`); }
-    clearTimeout(p.empty); if (!p.people.has(me)) p.people.set(me, new Set()); p.people.get(me).add(socket.id); socket.join(`p:${p.id}`); send(p); return { party: view(p), chat: p.chat, search: youtube.ready() };
+    clearTimeout(p.empty); if (!p.people.has(me)) p.people.set(me, new Set()); p.people.get(me).add(socket.id); socket.join(`p:${p.id}`); send(p); return { party: view(p), chat: p.chat, search: youtube.ready(), voice: calls.voiceOf(p.id) };
   });
   on("party:leave", ({ id }) => { const p = parties.get(String(id)); if (p) { socket.leave(`p:${p.id}`); leave(p, me, socket.id); } });
   on("party:clock", () => ({ now: Date.now() }));
@@ -97,7 +100,7 @@ function attach(server, socket, on) {
     const p = inside(id), t = String(text || "").trim().slice(0, 500); if (!t) return; while (said[0] < Date.now() - 10e3) said.shift(); if (said.push(Date.now()) > 15) throw fail("Slow down a little.");
     const m = { id: rid(6), user: soc.person(socket.user), text: t, ts: Date.now() }; p.chat.push(m); if (p.chat.length > 100) p.chat.shift(); io.to(`p:${p.id}`).emit("party:say", { id: p.id, message: m });
   });
-  socket.on("disconnect", () => { for (const p of parties.values()) leave(p, me, socket.id); });
+  socket.on("disconnect", () => { for (const p of parties.values()) leave(p, me, socket.id, true); });
 }
 
 // ---- Files from a phone. They come in small pieces, so a dropped connection only repeats the last piece.
