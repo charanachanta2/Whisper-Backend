@@ -12,6 +12,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
 import android.media.AudioAttributes;
 import android.media.AudioPlaybackCaptureConfiguration;
 import android.media.projection.MediaProjection;
@@ -23,6 +24,7 @@ import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Display;
+import android.view.Surface;
 import android.widget.Toast;
 import io.socket.client.Ack;
 import io.socket.client.IO;
@@ -50,7 +52,6 @@ import org.webrtc.RtpParameters;
 import org.webrtc.RtpReceiver;
 import org.webrtc.RtpSender;
 import org.webrtc.RtpTransceiver;
-import org.webrtc.ScreenCapturerAndroid;
 import org.webrtc.SdpObserver;
 import org.webrtc.SessionDescription;
 import org.webrtc.SurfaceTextureHelper;
@@ -77,7 +78,9 @@ public class ShareService extends Service {
   private PeerConnectionFactory factory;
   private JavaAudioDeviceModule recorder;
   private MediaProjection projection;
-  private ScreenCapturerAndroid capturer;
+  private VirtualDisplay mirror;
+  private Surface canvas;
+  private volatile long drawn;
   private SurfaceTextureHelper frames;
   private VideoSource videoSource;
   private VideoTrack videoTrack;
@@ -125,16 +128,22 @@ public class ShareService extends Service {
   private final DisplayManager.DisplayListener turned = new DisplayManager.DisplayListener() {
     @Override public void onDisplayAdded(int id) {}
     @Override public void onDisplayRemoved(int id) {}
-    @Override public void onDisplayChanged(int id) { if (id != Display.DEFAULT_DISPLAY || capturer == null) return; int w = width, h = height; measure(); if (w != width || h != height) { capturer.changeCaptureFormat(width, height, FPS); tune(); } }
+    @Override public void onDisplayChanged(int id) { if (id != Display.DEFAULT_DISPLAY || mirror == null) return; int w = width, h = height; measure(); if (w != width || h != height) { turn(); tune(); } }
   };
   // A screen where nothing moves gives no new pictures, and someone who just joined would see nothing. So it's drawn again now and then.
   private long seen;
   private final Runnable refresh = new Runnable() {
     @Override public void run() {
-      if (capturer == null) return; long n = capturer.getNumCapturedFrames(); if (n == seen && !peers.isEmpty()) try { capturer.changeCaptureFormat(width, height, FPS); } catch (Exception e) { Log.w(TAG, "refresh", e); }
-      seen = n; main.postDelayed(this, 1500);
+      if (mirror == null) return; long n = drawn; if (n == seen && !peers.isEmpty()) try { mirror.setSurface(null); mirror.setSurface(canvas); } catch (Exception e) { Log.w(TAG, "refresh", e); }
+      if (BuildConfig.DEBUG) Log.i(TAG, "drawn " + n + " at " + width + "x" + height); seen = n; main.postDelayed(this, 1500);
     }
   };
+  private void turn() {
+    frames.setTextureSize(width, height);
+    if (mirror != null && Build.VERSION.SDK_INT >= 31) { mirror.resize(width, height, 320); return; } // newer phones allow only one recording for each answer
+    if (mirror != null) mirror.release();
+    mirror = projection.createVirtualDisplay("Hush", width, height, 320, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, canvas, null, null);
+  }
   private void measure() {
     DisplayMetrics d = new DisplayMetrics(); getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(d);
     double k = Math.min(1, LONG_EDGE / (double) Math.max(d.widthPixels, d.heightPixels)); width = Math.max(16, (int) Math.round(d.widthPixels * k / 16) * 16); height = Math.max(16, (int) Math.round(d.heightPixels * k / 16) * 16);
@@ -144,11 +153,12 @@ public class ShareService extends Service {
     egl = EglBase.create(); boolean sound = canHear(this);
     recorder = JavaAudioDeviceModule.builder(getApplicationContext()).setUseStereoInput(true).setInputSampleRate(48000).setUseHardwareAcousticEchoCanceler(false).setUseHardwareNoiseSuppressor(false).createAudioDeviceModule();
     factory = PeerConnectionFactory.builder().setAudioDeviceModule(recorder).setVideoEncoderFactory(new DefaultVideoEncoderFactory(egl.getEglBaseContext(), true, true)).setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext())).createPeerConnectionFactory();
+    projection = getSystemService(MediaProjectionManager.class).getMediaProjection(Activity.RESULT_OK, data); projection.registerCallback(revoked, main);
     if (video) {
       measure(); frames = SurfaceTextureHelper.create("HushScreen", egl.getEglBaseContext()); videoSource = factory.createVideoSource(false);
-      capturer = new ScreenCapturerAndroid(data, revoked); capturer.initialize(frames, getApplicationContext(), videoSource.getCapturerObserver()); capturer.startCapture(width, height, FPS);
-      projection = capturer.getMediaProjection(); videoTrack = factory.createVideoTrack("screen", videoSource); getSystemService(DisplayManager.class).registerDisplayListener(turned, main); seen = -1; main.postDelayed(refresh, 1500);
-    } else { projection = getSystemService(MediaProjectionManager.class).getMediaProjection(Activity.RESULT_OK, data); projection.registerCallback(revoked, main); }
+      frames.startListening(f -> { drawn++; if (videoSource != null) videoSource.getCapturerObserver().onFrameCaptured(f); }); canvas = new Surface(frames.getSurfaceTexture()); videoSource.getCapturerObserver().onCapturerStarted(true); turn();
+      videoTrack = factory.createVideoTrack("screen", videoSource); getSystemService(DisplayManager.class).registerDisplayListener(turned, main); seen = -1; main.postDelayed(refresh, 1500);
+    }
     if (sound && Build.VERSION.SDK_INT >= 29) {
       // What other apps play: music, videos, games. Phone calls and voice chats aren't included, and apps can refuse.
       HushPlayback.capture = new AudioPlaybackCaptureConfiguration.Builder(projection).addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_GAME).addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build();
@@ -250,10 +260,10 @@ public class ShareService extends Service {
   private void release() {
     running = false; Socket s = socket; socket = null; if (s != null) { if (s.connected()) s.emit("share:stop", new JSONObject()); main.postDelayed(() -> { s.off(); s.disconnect(); }, 400); }
     main.removeCallbacks(refresh); try { getSystemService(DisplayManager.class).unregisterDisplayListener(turned); } catch (Exception ignored) {}
-    closePeers(); MediaProjection m = projection; projection = null;
-    if (capturer != null) { try { capturer.stopCapture(); } catch (Exception e) { Log.w(TAG, "stop", e); } capturer.dispose(); capturer = null; } else if (m != null) { m.unregisterCallback(revoked); m.stop(); }
+    closePeers(); if (mirror != null) { mirror.release(); mirror = null; } if (frames != null) frames.stopListening();
+    if (projection != null) { projection.unregisterCallback(revoked); projection.stop(); projection = null; }
     if (videoTrack != null) { videoTrack.dispose(); videoTrack = null; } if (videoSource != null) { videoSource.dispose(); videoSource = null; } if (audioTrack != null) { audioTrack.dispose(); audioTrack = null; } if (audioSource != null) { audioSource.dispose(); audioSource = null; }
-    if (frames != null) { frames.dispose(); frames = null; } if (factory != null) { factory.dispose(); factory = null; } if (recorder != null) { recorder.release(); recorder = null; } if (egl != null) { egl.release(); egl = null; }
+    if (canvas != null) { canvas.release(); canvas = null; } if (frames != null) { frames.dispose(); frames = null; } if (factory != null) { factory.dispose(); factory = null; } if (recorder != null) { recorder.release(); recorder = null; } if (egl != null) { egl.release(); egl = null; }
     if (Build.VERSION.SDK_INT >= 29) HushPlayback.capture = null;
   }
   @Override public void onDestroy() { if (running) release(); super.onDestroy(); }
