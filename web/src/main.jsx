@@ -1,7 +1,7 @@
 import { Component, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { MessageCircle, GalleryVerticalEnd, Plus, Orbit, CircleAlert } from "lucide-react";
-import "@fontsource-variable/geist"; import "./style.css";
+import "@fontsource-variable/geist"; import "./style.css"; import "./fit.js";
 import { boot, useStore, set, setTab, go, openChat } from "./store.js";
 import { buzz } from "./lib.js"; import { Bar, InBar, Top } from "./bar.jsx";
 import { Avatar, Drop, Lens, useLongPress } from "./ui.jsx";
