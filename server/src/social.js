@@ -2,7 +2,7 @@
 const { S, followingOf, followersOf } = require("./state");
 const thumbOf = url => (url && /^\/avatars\/[^/?]+/.test(url) ? url.replace(/^(\/avatars\/[^/?]+)/, "$1/thumb") : url || null);
 const person = u => ({ id: u.id, username: u.username, name: u.name, avatarUrl: u.avatarUrl || null, avatarThumbUrl: thumbOf(u.avatarUrl) });
-const settingsOf = u => ({ readReceipts: true, showOnline: true, ...(u.settings || {}) });
+const settingsOf = u => ({ readReceipts: true, showOnline: true, privateAlerts: false, ...(u.settings || {}) });
 const visibilityOf = u => (u.visibility?.mode === "only" ? { mode: "only", ids: u.visibility.ids || [] } : { mode: "everyone", ids: [] });
 const meForClient = u => ({ ...person(u), bio: u.bio || "", settings: settingsOf(u), visibility: visibilityOf(u), canInvite: Boolean(u.canInvite) });
 

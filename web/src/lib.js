@@ -15,10 +15,11 @@ export async function api(method, path, body, { raw, type, auth = token } = {}) 
   if (!r.ok) { if (r.status === 401 && auth === token && token) onSignedOut(); throw Object.assign(new Error(d.error || "The server didn't answer. Try again in a moment."), { status: r.status }); }
   return d;
 }
-export const get = p => api("GET", p), post = (p, b) => api("POST", p, b), patch = (p, b) => api("PATCH", p, b), del = p => api("DELETE", p);
-export function upload(blob, onProgress) {
+export const get = p => api("GET", p), post = (p, b) => api("POST", p, b), patch = (p, b) => api("PATCH", p, b), put = (p, b) => api("PUT", p, b), del = p => api("DELETE", p);
+export async function secretPicture(id, small) { const r = await fetch(`/api/safe/${id}${small ? "?small=1" : ""}`, { headers: { authorization: `Bearer ${token}` }, cache: "no-store" }); if (!r.ok) throw new Error("This picture isn't available."); return URL.createObjectURL(await r.blob()); }
+export function upload(blob, onProgress, to = "/api/upload") {
   return new Promise((ok, no) => {
-    const x = new XMLHttpRequest(); x.open("POST", "/api/upload"); x.setRequestHeader("authorization", `Bearer ${token}`); x.setRequestHeader("content-type", (blob.type || "application/octet-stream").split(";")[0]);
+    const x = new XMLHttpRequest(); x.open("POST", to); x.setRequestHeader("authorization", `Bearer ${token}`); x.setRequestHeader("content-type", (blob.type || "application/octet-stream").split(";")[0]);
     x.upload.onprogress = e => e.lengthComputable && onProgress?.(e.loaded / e.total);
     x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch {} x.status < 300 ? ok(d) : no(new Error(d.error || "The upload didn't go through. Try again.")); };
     x.onerror = () => no(new Error("The upload was interrupted. Try again.")); x.send(blob);

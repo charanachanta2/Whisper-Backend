@@ -32,7 +32,7 @@ async function end(io, c, reason) {
   const by = S.users.get(c.by);
   await rooms.post(io, room, { userId: c.by, userName: by?.name || "", type: "call", call: { video: c.video, seconds, missed: !c.answeredAt } }).catch(e => console.error("[call] log failed:", e.message));
   // Replace the ringing alert on phones where the app is closed.
-  if (!c.answeredAt) notify.push(room.members.filter(u => u !== c.by && !notify.isVisible(u)), () => ({ kind: "missed_call", title: by?.name || "Hush", body: c.video ? "Missed video call" : "Missed call", tag: `call-${room.id}`, roomId: room.id }));
+  if (!c.answeredAt) notify.push(room.members.filter(u => u !== c.by && !notify.isVisible(u)), u => ({ kind: "missed_call", title: rooms.isPrivate(room, u) ? "Hush" : by?.name || "Hush", body: c.video ? "Missed video call" : "Missed call", tag: `call-${room.id}`, roomId: room.id }));
 }
 function drop(io, c, peerId) {
   const p = c.peers.get(peerId); if (!p) return;
@@ -61,7 +61,7 @@ function attach(io, socket) {
       c.ring = setTimeout(() => { if (!c.answeredAt) end(io, c, "no-answer"); }, RING_MS);
       const others = room.members.filter(u => u !== me), info = { callId: c.id, roomId, video: c.video, from: person(socket.user), group: room.direct ? null : room.name };
       others.forEach(u => io.to(`u:${u}`).emit("call:ring", info));
-      notify.push(others.filter(u => !notify.isVisible(u)), () => ({ kind: "call", title: socket.user.name, body: c.video ? "Video call" : "Voice call", tag: `call-${roomId}`, roomId }), { ttl: 40 });
+      notify.push(others.filter(u => !notify.isVisible(u)), u => ({ kind: "call", title: rooms.isPrivate(room, u) ? "Hush" : socket.user.name, body: c.video ? "Video call" : "Voice call", tag: `call-${roomId}`, roomId }), { ttl: 40 });
     }
     const was = c.peers.get(peerId);
     if (was && was.userId !== me) fail("Invalid call.");

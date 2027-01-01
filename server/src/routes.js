@@ -3,6 +3,7 @@ const { Binary } = require("mongodb");
 const { col } = require("./db");
 const { S, put, touch, remove, userByName, followingOf, followersOf, notesOf, roomsOf, subsOf } = require("./state");
 const A = require("./auth"), soc = require("./social"), rooms = require("./rooms"), messages = require("./messages"), notify = require("./notify"), invites = require("./invites"), music = require("./music"), calls = require("./calls"), storage = require("./storage"), uploads = require("./uploads");
+const safe = require("./safe");
 const { optimizeAvatar, makeAvatarThumb } = require("./media");
 const { cleanMedia, ownMedia } = require("./realtime");
 const DAY = 864e5;
@@ -24,6 +25,7 @@ module.exports = function routes(io) {
     const username = str(req.body?.username, 40).toLowerCase(), password = String(req.body?.password || ""), code = str(req.body?.inviteCode, 100);
     if (!/^[a-z0-9_.]{3,30}$/.test(username)) throw bad("Usernames are 3 to 30 letters, numbers, dots or underscores.");
     if (password.length < 8 || password.length > 200) throw bad("Use a password of at least 8 characters.");
+    if (username.endsWith(".secret")) throw bad("Usernames can't end in .secret.");
     if (userByName(username)) throw bad("That username is taken.", 409);
     const pass = await A.hashPassword(password), uid = A.id("usr_");
     const inv = await invites.claim(code, uid);
@@ -49,7 +51,7 @@ module.exports = function routes(io) {
     if (b.name !== undefined) u.name = str(b.name, 60) || u.name;
     if (b.bio !== undefined) u.bio = str(b.bio, 280);
     if (b.avatarUrl === null) u.avatarUrl = null;
-    if (b.settings) { const s = { ...(u.settings || {}) }; for (const k of ["readReceipts", "showOnline"]) if (typeof b.settings[k] === "boolean") s[k] = b.settings[k]; u.settings = s; }
+    if (b.settings) { const s = { ...(u.settings || {}) }; for (const k of ["readReceipts", "showOnline", "privateAlerts"]) if (typeof b.settings[k] === "boolean") s[k] = b.settings[k]; u.settings = s; }
     if (b.visibility) {
       if (b.visibility.mode === "only") { const ids = [...new Set((b.visibility.ids || []).map(String))].filter(i => i !== u.id && S.users.has(i)).slice(0, 1000); if (!ids.length) throw bad("Choose at least one person who can see your account."); u.visibility = { mode: "only", ids }; }
       else u.visibility = { mode: "everyone", ids: [] };
@@ -108,13 +110,20 @@ module.exports = function routes(io) {
   r.get("/connections", h(req => { const me = req.user.id, f = s => seen(me, s).map(u => soc.withFlags(me, u)); return { followers: f(followersOf(me)), following: f(followingOf(me)) }; }));
   // Their chat opens or closes for writing, and the feed changes.
   const pairChanged = (a, b) => { const x = rooms.findDm(a, b); if (x) tell(x); for (const u of [a, b]) io.to(`u:${u}`).emit("feed", { kind: "people" }); };
+  // A follow is accepted by itself: both people follow each other at once. The exception is someone you unfollowed or removed: they can't undo that by following again.
+  const noAuto = (u, other) => { if (!u.noAuto?.includes(other)) { u.noAuto = [...(u.noAuto || []), other].slice(-1000); touch("users", u); } };
   r.post("/people/:id/follow", h(req => {
     const me = req.user.id, u = visibleUser(me, req.params.id); if (u.id === me) throw bad("That's you.");
-    if (!soc.isFollowing(me, u.id)) { put("follows", { id: `${me}>${u.id}`, a: me, b: u.id, createdAt: new Date().toISOString() }); const back = soc.isFollowing(u.id, me); notify.activity([u.id], { kind: "follow", title: back ? "Followed you back" : "New follower", body: back ? `${req.user.name} followed you back` : `${req.user.name} started following you`, tag: `follow-${me}`, actorId: me }); pairChanged(me, u.id); }
+    if (!soc.isFollowing(me, u.id)) {
+      const link = (a, b) => put("follows", { id: `${a}>${b}`, a, b, createdAt: new Date().toISOString() }); let back = soc.isFollowing(u.id, me); const had = back;
+      link(me, u.id); if (req.user.noAuto?.includes(u.id)) { req.user.noAuto = req.user.noAuto.filter(x => x !== u.id); touch("users", req.user); }
+      if (!back && !u.noAuto?.includes(me)) { link(u.id, me); back = true; }
+      notify.activity([u.id], { kind: "follow", title: had ? "Followed you back" : "New follower", body: had ? `${req.user.name} followed you back` : back ? `${req.user.name} followed you. You're connected now.` : `${req.user.name} started following you`, tag: `follow-${me}`, actorId: me }); pairChanged(me, u.id);
+    }
     return { user: soc.withFlags(me, u) };
   }));
-  r.delete("/people/:id/follow", h(req => { remove("follows", `${req.user.id}>${req.params.id}`); pairChanged(req.user.id, req.params.id); const u = S.users.get(req.params.id); return { user: u ? soc.withFlags(req.user.id, u) : null }; }));
-  r.delete("/followers/:id", h(req => { remove("follows", `${req.params.id}>${req.user.id}`); pairChanged(req.user.id, req.params.id); }));
+  r.delete("/people/:id/follow", h(req => { if (S.follows.has(`${req.user.id}>${req.params.id}`)) noAuto(req.user, req.params.id); safe.unshare(req.user.id, req.params.id); remove("follows", `${req.user.id}>${req.params.id}`); pairChanged(req.user.id, req.params.id); const u = S.users.get(req.params.id); return { user: u ? soc.withFlags(req.user.id, u) : null }; }));
+  r.delete("/followers/:id", h(req => { noAuto(req.user, req.params.id); safe.unshare(req.user.id, req.params.id); remove("follows", `${req.params.id}>${req.user.id}`); remove("follows", `${req.user.id}>${req.params.id}`); pairChanged(req.user.id, req.params.id); }));
 
   // ---- Chats
   const myRoom = req => { const x = S.rooms.get(req.params.id); if (!rooms.member(x, req.user.id)) throw bad("Chat not found.", 404); return x; };
@@ -125,6 +134,7 @@ module.exports = function routes(io) {
   r.post("/rooms", json, h(req => { const ids = addable(req.user.id, req.body?.ids).slice(0, 49); if (!ids.length) throw bad("Choose at least one person."); const x = rooms.makeRoom({ name: str(req.body?.name, 60) || "New group", members: [req.user.id, ...ids], ownerId: req.user.id }); tell(x); return { room: rooms.view(x, req.user.id) }; }));
   const setMembers = (x, members) => { remove("rooms", x.id); x.members = members; put("rooms", x); };
   r.post("/rooms/:id/members", json, h(req => { const x = myRoom(req); if (x.direct) throw bad("Start a group to add more people."); const add = addable(req.user.id, req.body?.ids).filter(i => !x.members.includes(i)); if (x.members.length + add.length > 50) throw bad("Groups can have up to 50 people."); setMembers(x, [...x.members, ...add]); tell(x); return { room: rooms.view(x, req.user.id) }; }));
+  r.post("/rooms/:id/private", json, h(req => { const x = myRoom(req), me = req.user.id; x.private = { ...x.private, [me]: Boolean(req.body?.on) }; if (!x.private[me]) delete x.private[me]; touch("rooms", x); const v = rooms.view(x, me); io.to(`u:${me}`).emit("room", v); return { room: v }; }));
   r.patch("/rooms/:id", json, h(req => { const x = myRoom(req); if (x.direct) throw bad("This chat can't be renamed."); x.name = str(req.body?.name, 60) || x.name; touch("rooms", x); tell(x); return { room: rooms.view(x, req.user.id) }; }));
   // Direct chat: clears it for you only. Group: you leave it.
   r.delete("/rooms/:id", h(req => {
@@ -134,6 +144,12 @@ module.exports = function routes(io) {
     io.to(`u:${me}`).emit("room:gone", { roomId: x.id });
   }));
   r.get("/ice", h(req => ({ ice: calls.iceServers(req.user.id) })));
+  // ---- The secret safe (the name travels in the body, so it never lands in a server log)
+  r.post("/safe/open", json, h(req => safe.open(req.user.id, req.body?.name)));
+  r.post("/safe", h(req => safe.add(req, req.user.id)));
+  r.put("/safe/shared", json, h(req => safe.share(req.user, req.body?.ids)));
+  r.get("/safe/:id", h((req, res) => safe.send(req, res)));
+  r.delete("/safe/:id", h(req => safe.drop(req.user.id, req.params.id)));
   r.post("/upload", h(req => uploads.receive(req, req.user.id)));
 
   // ---- Posts and stories

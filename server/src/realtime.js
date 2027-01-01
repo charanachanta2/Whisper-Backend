@@ -81,7 +81,7 @@ function start(server) {
     });
     function pushMessage(r, m) {
       const body = notify.preview(m), who = socket.user.name;
-      notify.push(r.members.filter(u => u !== me && !notify.isVisible(u)), u => ({ kind: "message", title: r.direct ? who : r.name || "Group", body: r.direct ? body : `${who}: ${body}`, tag: `room-${r.id}`, roomId: r.id, badge: roomsOf(u).reduce((n, x) => n + (x.unread[u] || 0), 0) }));
+      notify.push(r.members.filter(u => u !== me && !notify.isVisible(u)), u => ({ kind: "message", ...(rooms.isPrivate(r, u) ? { title: "Hush", body: "New message" } : { title: r.direct ? who : r.name || "Group", body: r.direct ? body : `${who}: ${body}` }), tag: `room-${r.id}`, roomId: r.id, badge: roomsOf(u).reduce((n, x) => n + (x.unread[u] || 0), 0) }));
     }
     on("edit", async ({ roomId, id, text }) => {
       const r = roomOf(roomId), m = await messages.get(id, r.id), t = String(text || "").trim().slice(0, 4000);

@@ -73,7 +73,7 @@ function receive({ message: m, score, unread }) {
   if (mine) return;
   clearTyping(m.roomId, m.userId);
   if (document.visibilityState === "visible" && currentRoom() === m.roomId) { socket?.emit("read", { roomId: m.roomId }); editRoom(m.roomId, () => ({ unread: 0 })); if (m.type !== "call") L.play("message", {}); }
-  else if (m.type !== "call") { L.play("message"); L.buzz([40, 30, 60]); const r = s.rooms.find(x => x.id === m.roomId); showBanner({ kind: "message", roomId: m.roomId, user: r?.members.find(u => u.id === m.userId), score: r?.score, title: r?.direct === false ? `${m.userName} · ${r.name}` : m.userName, body: summary(m) }); }
+  else if (m.type !== "call") { L.play("message"); L.buzz([40, 30, 60]); const r = s.rooms.find(x => x.id === m.roomId); showBanner(r?.private ? { kind: "message", roomId: m.roomId, title: "Hush", body: "New message" } : { kind: "message", roomId: m.roomId, user: r?.members.find(u => u.id === m.userId), score: r?.score, title: r?.direct === false ? `${m.userName} · ${r.name}` : m.userName, body: summary(m) }); }
 }
 export const summary = m => (!m ? "Say hello" : m.type === "text" || (m.type === "share" && m.text) ? m.text : m.type === "share" ? "Shared a moment" : { image: "Photo", video: "Video", audio: "Voice message", music: "Song", file: "File" }[m.type] || (m.call?.missed ? "Missed call" : "Call"));
 const showBanner = b => { if (document.visibilityState !== "visible" || s.call?.big) return; clearTimeout(bannerTimer); set({ banner: { ...b, k: Date.now() } }); bannerTimer = setTimeout(() => set({ banner: null }), 4500); };
@@ -129,7 +129,7 @@ function wire(k) {
   k.on("room", putRoom);
   k.on("room:gone", d => { const r = { ...s.msgs }; delete r[d.roomId]; set({ rooms: s.rooms.filter(x => x.id !== d.roomId), msgs: r }); });
   k.on("typing", d => { const key = d.roomId + d.userId; clearTimeout(typingTimers[key]); if (!d.typing) return clearTyping(d.roomId, d.userId); set({ typing: { ...s.typing, [d.roomId]: { ...s.typing[d.roomId], [d.userId]: d.name } } }); typingTimers[key] = setTimeout(() => clearTyping(d.roomId, d.userId), 5000); });
-  k.on("notify", n => { set({ unreadActivity: s.unreadActivity + 1, feed: s.feed + 1 }); L.play("activity"); showBanner({ kind: "activity", title: n.title, body: n.body }); });
+  k.on("notify", n => { set({ unreadActivity: s.unreadActivity + 1, feed: s.feed + 1 }); L.play("activity"); showBanner(s.me.settings.privateAlerts && n.kind !== "storage" ? { kind: "activity", title: "Hush", body: "New activity" } : { kind: "activity", title: n.title, body: n.body }); });
   k.on("feed", () => set({ feed: s.feed + 1 }));
   Call.wire(k);
 }

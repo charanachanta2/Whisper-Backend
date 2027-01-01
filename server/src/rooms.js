@@ -18,13 +18,15 @@ function receipts(room, me) {
   for (const u of room.members) { if (u === me) continue; delivered[u] = room.delivered?.[u] || 0; if (receiptsOn(u) && receiptsOn(me)) reads[u] = room.reads?.[u] || 0; }
   return { reads, delivered };
 }
+// Each person decides for themselves: their notifications from this chat then don't say who wrote or what. Nobody else is told.
+const isPrivate = (room, uid) => Boolean(room.private?.[uid]);
 function view(room, me) {
   const other = otherIn(room, me), o = other && S.users.get(other);
   return {
     id: room.id, direct: room.direct, name: o ? o.name : room.name, other: o ? person(o) : null, ownerId: room.ownerId,
     members: room.members.map(u => S.users.get(u)).filter(Boolean).map(person), background: room.background || null, photos: room.photos || [],
     last: room.last && room.last.ts > (room.cleared?.[me] || 0) ? room.last : null, unread: room.unread?.[me] || 0, score: room.score || 0,
-    canWrite: !room.direct || Boolean(other && connected(me, other)),
+    private: isPrivate(room, me), canWrite: !room.direct || Boolean(other && connected(me, other)),
     online: o ? showsOnline(other) && showsOnline(me) && isOnline(other) : false,
     inside: o ? receiptsOn(other) && receiptsOn(me) && inChat(other, room.id) : false, ...receipts(room, me),
   };
@@ -70,4 +72,4 @@ function emitReceipts(io, room, userId, toId) {
   const to = toId ? [toId] : room.members.filter(u => u !== userId);
   for (const t of to) io.to(`u:${t}`).emit("receipt", { roomId: room.id, userId, delivered: room.delivered?.[userId] || 0, ...(receiptsOn(userId) && receiptsOn(t) ? { read: room.reads?.[userId] || 0 } : {}) });
 }
-module.exports = { online, focus, isOnline, receiptsOn, showsOnline, inChat, member, otherIn, view, listFor, makeRoom, dm, findDm, setLast, post, emitReceipts };
+module.exports = { isPrivate, online, focus, isOnline, receiptsOn, showsOnline, inChat, member, otherIn, view, listFor, makeRoom, dm, findDm, setLast, post, emitReceipts };

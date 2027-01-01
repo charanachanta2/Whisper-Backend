@@ -10,6 +10,7 @@ async function connect() {
     col("messages").createIndex({ roomId: 1, ts: -1 }),
     col("messages").createIndex({ userId: 1, clientId: 1 }, { unique: true, partialFilterExpression: { clientId: { $type: "string" } } }),
     col("invites").createIndex({ createdAt: -1 }),
+    col("safe").createIndex({ owner: 1, createdAt: -1 }),
   ]);
   return database;
 }

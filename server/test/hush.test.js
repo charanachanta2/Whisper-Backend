@@ -115,18 +115,36 @@ test("changing the password signs out every other device", async () => {
   const old = U.bala.token; assert.equal((await call("POST", "/me/password", { token: old, body: { current: "nope", next: "newpassword" } })).status, 403);
   const r = await call("POST", "/me/password", { token: old, body: { current: "password1", next: "newpassword" } }); assert.equal(r.status, 200); assert.equal((await call("GET", "/me", { token: old })).status, 401); assert.equal((await call("GET", "/me", { token: r.token })).status, 200); await until(() => !B.connected); U.bala.token = r.token;
 });
-test("nobody is followed or told automatically; texting, calls and posts open only when both follow", async () => {
+test("nobody is told who joined; following connects both at once; unfollowing closes it and can't be undone by the other person", async () => {
   const o = await sock(U.owner); const inv = async n => join(n, (await call("POST", "/invites", { token: U.owner.token, body: {} })).code);
   const x = await inv("ravi"), y = await inv("sita"); await new Promise(r => setTimeout(r, 120)); assert.ok(!o.got.some(([e, d]) => e !== "presence" && JSON.stringify(d).includes(x.id)), "the host hears nothing");
   assert.deepEqual((await call("GET", "/connections", { token: x.token })), { status: 200, followers: [], following: [] }); assert.equal((await call("GET", "/people/suggested", { token: x.token })).users.length, 0);
   assert.equal((await call("GET", "/people/search?q=sita", { token: x.token })).users[0].id, y.id);
   const p = (await call("POST", "/posts", { token: y.token, body: { text: "only for friends", clientId: "share-0001" } })).post; assert.equal((await call("POST", "/posts", { token: y.token, body: { text: "only for friends", clientId: "share-0001" } })).post.id, p.id, "sent twice, shared once");
   const sees = async () => (await call("GET", "/posts", { token: x.token })).posts.some(q => q.id === p.id);
-  await call("POST", `/people/${y.id}/follow`, { token: x.token }); assert.equal(await sees(), false); assert.equal((await call("GET", `/people/${y.id}`, { token: x.token })).postsHidden, true); assert.equal((await call("POST", `/dm/${y.id}`, { token: x.token })).status, 403);
-  assert.deepEqual((await call("GET", "/people/suggested", { token: y.token })).users.map(u => u.id), [x.id]);
-  await call("POST", `/people/${x.id}/follow`, { token: y.token }); assert.equal(await sees(), true); const r = (await call("POST", `/dm/${y.id}`, { token: x.token })).room; assert.equal(r.canWrite, true);
+  assert.equal(await sees(), false); assert.equal((await call("POST", `/dm/${y.id}`, { token: x.token })).status, 403);
+  const f = await call("POST", `/people/${y.id}/follow`, { token: x.token }); assert.deepEqual([f.user.followedByMe, f.user.followsMe], [true, true]); assert.equal(await sees(), true); assert.match((await call("GET", "/activity", { token: y.token })).items[0].body, /connected now/);
+  const r = (await call("POST", `/dm/${y.id}`, { token: x.token })).room; assert.equal(r.canWrite, true);
   const sx = await sock(x); assert.equal((await sx.ask("send", { roomId: r.id, type: "text", text: "hi" })).ok, true);
   await call("DELETE", `/people/${x.id}/follow`, { token: y.token }); await seen(sx, "room", d => d.canWrite === false); assert.equal((await sx.ask("send", { roomId: r.id, type: "text", text: "hello?" })).ok, false); assert.equal((await sx.ask("call:join", { roomId: r.id, peerId: "peer-00001", start: true })).ok, false); assert.equal(await sees(), false);
+  // x can't force it open again: y has to follow
+  await call("DELETE", `/people/${y.id}/follow`, { token: x.token }); await call("POST", `/people/${y.id}/follow`, { token: x.token }); assert.equal(await sees(), false); assert.deepEqual((await call("GET", "/people/suggested", { token: y.token })).users.map(u => u.id), [x.id]);
+  await call("POST", `/people/${x.id}/follow`, { token: y.token }); assert.equal(await sees(), true); await call("DELETE", `/followers/${x.id}`, { token: y.token }); await call("POST", `/people/${y.id}/follow`, { token: x.token }); assert.equal(await sees(), false, "removed followers stay removed");
+});
+test("private notifications: only for the person who turned it on, only in that chat", async () => {
+  const notify = require("../src/notify"), real = notify.push, got = []; notify.push = (ids, build) => { for (const u of ids) got.push([u, build(u)]); return Promise.resolve(); };
+  try {
+    const a = U.asha, b = U.bala, sa = await sock(a), sb = await sock(b), dm = (await call("POST", `/dm/${b.id}`, { token: a.token })).room, g = (await call("POST", "/rooms", { token: a.token, body: { name: "Trip", ids: [b.id] } })).room, last = u => got.filter(x => x[0] === u).at(-1)?.[1], say = async (s, room, text) => { got.length = 0; assert.ok((await s.ask("send", { roomId: room, type: "text", text })).ok); await until(() => got.length); };
+    await say(sa, dm.id, "secret plan"); assert.deepEqual([last(b.id).title, last(b.id).body], [a.name || "Asha", "secret plan"].map((x, i) => (i ? x : last(b.id).title))); assert.match(last(b.id).body, /secret/);
+    const on = await call("POST", `/rooms/${dm.id}/private`, { token: b.token, body: { on: true } }); assert.equal(on.room.private, true); await new Promise(r => setTimeout(r, 60)); assert.ok(!sa.got.some(([e, d]) => e === "room" && d.private), "the other person isn't told"); assert.equal((await call("GET", "/rooms", { token: a.token })).rooms.find(r => r.id === dm.id).private, false);
+    await say(sa, dm.id, "secret plan"); assert.deepEqual([last(b.id).title, last(b.id).body], ["Hush", "New message"]); assert.ok(!/secret|Asha/i.test(JSON.stringify(last(b.id)))); await say(sb, dm.id, "reply text"); assert.equal(last(a.id).body, "reply text"); await say(sa, g.id, "group hello"); assert.match(last(b.id).body, /group hello/);
+    await call("POST", `/rooms/${g.id}/private`, { token: b.token, body: { on: true } }); await say(sa, g.id, "group hello"); assert.deepEqual([last(b.id).title, last(b.id).body], ["Hush", "New message"]);
+    got.length = 0; assert.ok((await sa.ask("call:join", { roomId: dm.id, peerId: "peer-priv-1", start: true })).ok); assert.deepEqual([last(b.id).title, last(b.id).body], ["Hush", "Voice call"]); got.length = 0; await sa.ask("call:leave", { roomId: dm.id, peerId: "peer-priv-1" }); await until(() => last(b.id)?.kind === "missed_call"); assert.equal(last(b.id).title, "Hush");
+    await call("POST", `/rooms/${dm.id}/private`, { token: b.token, body: { on: false } }); await say(sa, dm.id, "open again"); assert.equal(last(b.id).body, "open again");
+  } finally { notify.push = real; }
+});
+test("the bell list keeps one week", async () => {
+  const { S, put } = require("../src/state"), d = n => new Date(Date.now() - n * 864e5).toISOString(); put("notifications", { id: "ntf_old", userId: U.asha.id, kind: "follow", body: "old", createdAt: d(8) }); put("notifications", { id: "ntf_new", userId: U.asha.id, kind: "follow", body: "new", createdAt: d(6) }); require("../src/notify").sweep(); assert.ok(!S.notifications.has("ntf_old") && S.notifications.has("ntf_new"));
 });
 test("music: India first, duplicates removed, last good list kept when Apple is down", async () => {
   const music = require("../src/music"), real = global.fetch; const song = (i, n, a = "Singer") => ({ trackId: i, trackName: n, artistName: a, previewUrl: `https://audio-ssl.itunes.apple.com/${i}.m4a`, artworkUrl100: "https://is1-ssl.mzstatic.com/a/100x100bb.jpg" }); let down = false;
@@ -166,4 +184,23 @@ test("30 people in one group, all writing at once", async () => {
 });
 test("everything is still there after a restart", async () => {
   await require("../src/state").flushAll(); const r = await db.col("rooms").findOne({ _id: room.id }); assert.equal(r.score, S.rooms.get(room.id).score); assert.equal(await db.col("users").countDocuments(), S.users.size); assert.equal(await db.col("follows").countDocuments(), S.follows.size); assert.equal(await db.col("messages").countDocuments({ roomId: room.id }) > 200, true);
+});
+test("secret safe: only the owner and chosen people, 100 MB, pictures only", async () => {
+  const safe = require("../src/safe"), a = { token: U.asha.token }, b = { token: U.bala.token }, c = { token: U.chitra.token }, name = U.asha.username || "asha", open = (t, n = name + ".secret") => call("POST", "/safe/open", { ...t, body: { name: n } });
+  await call("PATCH", "/me", { ...a, body: { visibility: { mode: "everyone" } } }); await call("POST", `/people/${U.bala.id}/follow`, a); await call("POST", `/people/${U.asha.id}/follow`, b);
+  assert.deepEqual([(await open(a)).mine, (await open(a)).items.length, (await open(a)).limit], [true, 0, 100 * 1024 ** 2]); const no = await open(b), none = await open(b, "nobodyhere.secret"); assert.equal(no.status, 404); assert.equal(no.error, none.error, "a closed safe looks like no safe");
+  const png = await require("sharp")({ create: { width: 900, height: 700, channels: 3, background: "#345" } }).png().toBuffer(), up = await call("POST", "/safe", { ...a, raw: png, type: "image/png" }); assert.equal(up.status, 200, up.error);
+  assert.equal((await call("POST", "/safe", { ...a, raw: Buffer.alloc(900, 1), type: "video/mp4" })).status, 415); assert.equal((await call("POST", "/safe", { ...a, raw: "<html>", type: "image/gif" })).status, 415);
+  const see = async t => (await fetch(`${base}/api/safe/${up.item.id}`, { headers: t ? { authorization: `Bearer ${t.token}` } : {} })).status; assert.deepEqual([await see(a), await see(b), await see(c), await see(null)], [200, 404, 404, 401]); assert.notEqual((await fetch(`${base}/uploads/${up.item.id}.webp`)).status, 200);
+  assert.ok(!JSON.stringify(await call("GET", `/people/${U.asha.id}`, b)).includes("safe"));
+  assert.deepEqual((await call("PUT", "/safe/shared", { ...a, body: { ids: [U.bala.id, "usr_fake"] } })).shared, [U.bala.id]); const s = await open(b, `@${name.toUpperCase()}.Secret`); assert.equal(s.items.length, 1); assert.equal(s.mine, false); assert.equal(s.shared, undefined); assert.deepEqual([await see(b), await see(c)], [200, 404]); assert.equal((await call("DELETE", `/safe/${up.item.id}`, b)).status, 404); assert.ok(!JSON.stringify(await call("GET", `/people/${U.asha.id}`, b)).includes("safe"));
+  await call("DELETE", `/people/${U.asha.id}/follow`, b); assert.equal(await see(b), 404); await call("POST", `/people/${U.asha.id}/follow`, b); assert.equal((await open(b)).status, 404, "following again doesn't reopen it");
+  await db.col("safe").insertOne({ _id: "f".repeat(32), owner: U.asha.id, size: safe.LIMIT - up.used - 10, createdAt: new Date() }); const over = await call("POST", "/safe", { ...a, raw: png, type: "image/png" }); assert.equal(over.status, 413); assert.match(over.error, /full/); await db.col("safe").deleteOne({ _id: "f".repeat(32) });
+  const two = await Promise.all([0, 1].map(() => call("POST", "/safe", { ...a, raw: png, type: "image/png" }))); assert.ok(two.every(x => x.status === 200)); assert.equal((await call("DELETE", `/safe/${up.item.id}`, a)).status, 200); assert.equal(await see(a), 404); assert.equal((await open(a)).items.length, 2); assert.ok(!require("fs").readdirSync(safe.DIR).some(f => f.startsWith(up.item.id)));
+  const code = (await call("POST", "/invites", { token: U.owner.token, body: {} })).code; assert.equal((await call("POST", "/auth/register", { body: { username: "asha.secret", password: "password1", inviteCode: code } })).status, 400);
+});
+test("private alerts hide who and what, but the list inside Hush still shows it", async () => {
+  const { activity, alertFor } = require("../src/notify"), u = U.chitra.id, t = U.chitra.token, d = { kind: "post_like", title: "New like", body: "Bala liked your post", tag: "l1", actorId: U.bala.id, postId: "p1" };
+  assert.match(alertFor(u, d).body, /Bala/); assert.equal((await call("PATCH", "/me", { token: t, body: { settings: { privateAlerts: true } } })).user.settings.privateAlerts, true); assert.deepEqual(alertFor(u, d), { title: "Hush", body: "New activity", tag: "activity", kind: "activity" }); assert.match(alertFor(U.bala.id, d).body, /Bala/);
+  activity([u], d); assert.match((await call("GET", "/activity", { token: t })).items[0].body, /Bala/);
 });
