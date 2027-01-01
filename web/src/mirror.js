@@ -2,7 +2,7 @@
 // The person sharing has one direct connection to each viewer, so the server carries nothing unless two people can't reach each other directly.
 import { S, set, ask, toast } from "./store.js";
 const MAX = 12, LINE = 9e6; // what one home connection can usually send in total
-let mine = null, room = null, pic = true, ice = [], out = new Map(), into = null, asked = 0, el = null, off = null;
+let mine = null, room = null, pic = true, ice = [], out = new Map(), into = null, asked = 0, el = null, au = null, off = null;
 export const canShare = () => typeof navigator.mediaDevices?.getDisplayMedia === "function" && !/Android/.test(navigator.userAgent);
 export const sharing = () => Boolean(mine);
 const sig = (to, data) => ask("party:signal", { id: room, to, data });
@@ -42,8 +42,13 @@ function watch(from, sdp) {
   pc.onconnectionstatechange = () => { if (into !== x) return; set({ mirrorOn: pc.connectionState === "connected" }); if (pc.connectionState === "failed") { pc.close(); into = null; asked = 0; } };
   queue(x, async () => { await pc.setRemoteDescription(sdp); const a = await pc.createAnswer(); await pc.setLocalDescription({ type: "answer", sdp: stereo(a.sdp) }); await sig(from, { sdp: pc.localDescription }); await flush(x); });
 }
-function show() { if (!el || !into) return; if (el.srcObject !== into.stream) el.srcObject = into.stream; play(); }
-export const play = () => el?.play().then(() => set({ mirrorTap: false })).catch(e => e.name === "NotAllowedError" && set({ mirrorTap: true }));
+// iPhones keep a video player silent when it has no picture, so music on its own goes to a sound player.
+const player = () => (S().party?.mirror?.video === false ? au : el), other = () => (player() === au ? el : au);
+function show() { const a = player(), b = other(); if (!a || !into) return; if (b?.srcObject) b.srcObject = null; if (a.srcObject !== into.stream) a.srcObject = into.stream; play(); }
+const clear = () => { for (const x of [el, au]) if (x) x.srcObject = null; };
+// Any tap in the room is enough for an iPhone to allow the sound.
+const retry = () => into && S().mirrorTap && play();
+export const play = () => player()?.play().then(() => set({ mirrorTap: false })).catch(e => e.name === "NotAllowedError" && set({ mirrorTap: true }));
 export function signal({ id, from, data }) {
   if (id !== S().party?.id || !data) return; room = id;
   if (mine) { if (data.want) return serve(from); const x = out.get(from); if (!x) return; if (data.ice) return queue(x, () => addIce(x, data.ice)); if (data.sdp) queue(x, async () => { await x.pc.setRemoteDescription(data.sdp); await flush(x); }); return; }
@@ -51,11 +56,11 @@ export function signal({ id, from, data }) {
   if (data.sdp) return watch(from, data.sdp); const x = into; if (data.ice && x?.from === from) queue(x, () => addIce(x, data.ice));
 }
 // Runs while the room is open: asks for the picture when someone shares, and asks again if it got lost.
-export function attach(video) {
-  el = video; const tick = async () => {
-    const p = S().party, m = p?.mirror; if (!m || m.by === S().me?.id && mine) { if (into) { into.pc.close(); into = null; el.srcObject = null; set({ mirrorOn: false, mirrorTap: false }); } return; }
+export function attach(video, audio) {
+  el = video; au = audio; addEventListener("pointerup", retry); const tick = async () => {
+    const p = S().party, m = p?.mirror; if (!m || m.by === S().me?.id && mine) { if (into) { into.pc.close(); into = null; clear(); set({ mirrorOn: false, mirrorTap: false }); } return; }
     if (into && (into.from !== m.sid || ["closed", "failed"].includes(into.pc.connectionState))) { into.pc.close(); into = null; asked = 0; } const c = into?.pc.connectionState; if (c === "connected" || Date.now() - asked < 7000) return;
     asked = Date.now(); room = p.id; const r = await ask("party:ice", { id: p.id }); if (!r.ok) return; ice = r.ice; sig(m.sid, { want: true });
   };
-  const t = setInterval(tick, 700); off = () => { clearInterval(t); stop(true); into?.pc.close(); into = null; asked = 0; if (el) el.srcObject = null; el = null; set({ mirrorOn: false, mirrorTap: false }); }; return off;
+  const t = setInterval(tick, 700); off = () => { clearInterval(t); stop(true); into?.pc.close(); into = null; asked = 0; clear(); el = au = null; removeEventListener("pointerup", retry); set({ mirrorOn: false, mirrorTap: false }); }; return off;
 }
