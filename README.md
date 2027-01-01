@@ -12,9 +12,8 @@ A private chat app: messages, voice and video calls, posts and 24-hour stories. 
 2. **Oracle website, Create instance:** Ubuntu 24.04, shape `VM.Standard.A1.Flex` with 2 OCPUs and 12 GB, public IPv4 address. Save the private key.
 3. **Oracle website, the subnet's Security List, Add Ingress Rules** (source `0.0.0.0/0`): TCP `80,443,3478`, UDP `443,3478` and UDP `49160-49200`.
 4. **Address:** create a name at duckdns.org and set it to the server's public IP.
-5. **MongoDB Atlas:** take a backup, and add the server's IP under Network Access.
-6. **Render:** copy the environment values, then suspend the old service. Anything sent on the old app after the next step is not moved.
-7. Open **Cloud Shell** on the Oracle website, upload your key, and run:
+5. **MongoDB Atlas:** add the server's IP under Network Access, and have the connection address ready.
+6. Open **Cloud Shell** on the Oracle website, upload your key, and run:
 
    ```
    chmod 600 your-key.key
@@ -23,11 +22,11 @@ A private chat app: messages, voice and video calls, posts and 24-hour stories. 
    sudo bash /opt/hush/deploy/install.sh
    ```
 
-   The installer asks for each value. On first start it copies the old accounts, chats, posts and follows into the new layout (the old data is only read), and emails the admin link to `ADMIN_EMAIL`.
+   The installer asks for each value. Hush starts in a new, empty database called `hush` and emails the admin link to `ADMIN_EMAIL`. Open that link to create the first account.
+
+   To bring accounts and chats over from version 1 instead, set `MONGODB_DB=music_chat` in `/etc/hush/hush.env` before the first start, with the same `ADMIN_SESSION_SECRET` and `INVITE_SECRET` as before.
 
 Afterwards: `sudo hush update`, `sudo hush logs`, `sudo hush admin-link`, `sudo hush settings`.
-
-To go back to version 1, run `sudo systemctl stop hush` and resume the Render service.
 
 ## Try it on your own computer
 
