@@ -21,7 +21,7 @@ new MutationObserver(() => { if (root.hasAttribute("data-keys") && !watch) watch
 // Now the keyboard stays until the tap has done its work, and nothing moves under a finger.
 document.addEventListener("mousedown", e => { if (typing() && e.target.closest?.("button") && !e.target.closest("input,textarea,label")) e.preventDefault(); });
 window.addEventListener("pointerdown", () => { held = true; }, true); for (const e of ["pointerup", "pointercancel"]) window.addEventListener(e, () => setTimeout(() => { held = false; fit(); }, 80), true);
-document.addEventListener("visibilitychange", () => { if (document.hidden && typing()) document.activeElement.blur(); });
+document.addEventListener("visibilitychange", () => { held = false; if (document.hidden && typing()) document.activeElement.blur(); });
 fit(); let t; const soon = () => { if (!held) fit(); clearTimeout(t); t = setTimeout(fit, 350); };
 for (const e of ["resize", "orientationchange", "pageshow", "focusin", "focusout"]) window.addEventListener(e, soon);
 document.addEventListener("visibilitychange", soon); const calmFit = () => { if (!held) fit(); }; vv?.addEventListener("resize", calmFit); vv?.addEventListener("scroll", calmFit);

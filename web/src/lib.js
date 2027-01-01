@@ -27,15 +27,18 @@ export function upload(blob, onProgress) {
 export const connect = t => io({ auth: { token: t }, transports: ["websocket", "polling"], reconnectionDelay: 400, reconnectionDelayMax: 4000, timeout: 10000 });
 
 // ---- Photos, videos
+// Decoding through an <img> lets the phone use far less memory for its huge camera photos than reading every pixel at once.
+async function picture(file) { const url = URL.createObjectURL(file); try { const i = new Image(); i.src = url; await i.decode(); return { d: i, w: i.naturalWidth, h: i.naturalHeight, done: () => URL.revokeObjectURL(url) }; } catch { URL.revokeObjectURL(url); const b = await createImageBitmap(file, { imageOrientation: "from-image" }); return { d: b, w: b.width, h: b.height, done: () => b.close() }; } }
+const jpeg = async (c, q) => { const b = await new Promise(ok => c.toBlob(ok, "image/jpeg", q)); c.width = c.height = 0; return b; };
 export async function shrink(file, max = 1600) {
   if (!file.type.startsWith("image/") || file.type === "image/gif") return file;
   try {
-    const b = await createImageBitmap(file, { imageOrientation: "from-image" }); const k = Math.min(1, max / Math.max(b.width, b.height));
-    if (k === 1 && file.size < 400e3 && /jpeg|png|webp/.test(file.type)) return file;
-    const c = document.createElement("canvas"); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); c.getContext("2d").drawImage(b, 0, 0, c.width, c.height);
-    return (await new Promise(ok => c.toBlob(ok, "image/jpeg", 0.82))) || file;
+    const p = await picture(file), k = Math.min(1, max / Math.max(p.w, p.h)); if (k === 1 && file.size < 400e3 && /jpeg|png|webp/.test(file.type)) { p.done(); return file; }
+    const c = document.createElement("canvas"); c.width = Math.round(p.w * k); c.height = Math.round(p.h * k); c.getContext("2d").drawImage(p.d, 0, 0, c.width, c.height); p.done(); return (await jpeg(c, 0.82)) || file;
   } catch { return file; }
 }
+// A square cut out of a photo: x and y are the middle (0 to 1), zoom 1 shows as much as fits.
+export async function square(file, { x, y, zoom }, size = 1024) { const p = await picture(file), side = Math.min(p.w, p.h) / zoom, c = document.createElement("canvas"); c.width = c.height = Math.min(size, Math.round(side)); c.getContext("2d").drawImage(p.d, x * p.w - side / 2, y * p.h - side / 2, side, side, 0, 0, c.width, c.height); p.done(); return jpeg(c, 0.88); }
 // Checked after shrink(), so a big photo is fine and only a big video is refused.
 export const tooBig = f => f.size > 30 * 1048576 && (f.type.startsWith("video/") ? `Videos can be up to 30 MB. This one is ${Math.ceil(f.size / 1048576)} MB.` : "That file is over 30 MB.");
 export const mediaInfo = (file, url) => new Promise(ok => {
@@ -43,7 +46,9 @@ export const mediaInfo = (file, url) => new Promise(ok => {
   if (file.type.startsWith("image/")) { const i = new Image(); i.onload = () => done({ width: i.naturalWidth, height: i.naturalHeight }); i.onerror = () => done({}); i.src = url; }
   else { const v = document.createElement("video"); v.preload = "metadata"; v.onloadedmetadata = () => done({ width: v.videoWidth, height: v.videoHeight, duration: isFinite(v.duration) ? v.duration : null }); v.onerror = () => done({}); v.src = url; }
 });
-export const pick = (accept, multiple = false) => new Promise(ok => { const i = document.createElement("input"); i.type = "file"; i.accept = accept; i.multiple = multiple; i.onchange = () => ok([...i.files]); i.oncancel = () => ok([]); i.click(); });
+// The picker stays attached to the page while it's open: iPhones sometimes forget one that isn't, and the chosen photo never arrives.
+let picker = null;
+export const pick = (accept, multiple = false) => new Promise(ok => { picker?.remove(); const i = (picker = document.createElement("input")); i.type = "file"; i.accept = accept; i.multiple = multiple; i.style.cssText = "position:fixed;left:-99px;top:0;width:1px;height:1px;opacity:0"; i.tabIndex = -1; const end = f => { ok(f); i.remove(); if (picker === i) picker = null; }; i.onchange = () => end([...i.files]); i.oncancel = () => end([]); document.body.append(i); i.click(); });
 
 // ---- Time
 export const clock = t => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -78,6 +83,19 @@ export function play(kind, { loop = false, name } = {}) {
     } catch {}
   })();
   return () => stop();
+}
+// Hush's own sound: a loud breath that goes quiet over a soft low chord. With `welcome`, three rising notes come first. Answers whether the phone allowed it.
+export async function hushSound(welcome) {
+  const p = soundPrefs(); if (p.opening === false || p.volume <= 0) return true;
+  try {
+    try { const a = navigator.audioSession; if (a && a.type === "auto") { a.type = "ambient"; setTimeout(() => { if (a.type === "ambient" && !window.__song) a.type = "auto"; }, welcome ? 4200 : 2400); } } catch {}
+    const c = audio(); if (c.state !== "running") await Promise.race([c.resume(), new Promise(r => setTimeout(r, 250))]).catch(() => {}); if (c.state !== "running") return false;
+    const t = c.currentTime + 0.03, at = welcome ? 1.35 : 0, out = c.createGain(); out.gain.value = Math.min(1, p.volume * 1.1); out.connect(c.destination);
+    if (welcome) [[293.66, 0], [440, 0.3], [587.33, 0.6], [739.99, 0.9]].forEach(([f, d]) => { note(out, { f, at: d, d: 1.6, g: 0.16 }); note(out, { f: f * 2, at: d, d: 0.8, g: 0.035 }); });
+    const n = c.createBuffer(1, c.sampleRate * 1.7, c.sampleRate), b = n.getChannelData(0); for (let i = 0; i < b.length; i++) b[i] = Math.random() * 2 - 1;
+    const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = n; f.type = "bandpass"; f.Q.value = 0.9; f.frequency.setValueAtTime(3600, t + at); f.frequency.exponentialRampToValueAtTime(1100, t + at + 1.5); g.gain.setValueAtTime(0.0001, t + at); g.gain.exponentialRampToValueAtTime(0.34, t + at + 0.12); g.gain.setValueAtTime(0.34, t + at + 0.3); g.gain.exponentialRampToValueAtTime(0.0006, t + at + 1.6); s.connect(f).connect(g).connect(out); s.start(t + at); s.stop(t + at + 1.7);
+    [[146.83, 0.2], [220, 0.13], [369.99, 0.07]].forEach(([q, v]) => note(out, { f: q, at: at + 0.12, d: 1.9, g: v })); return true;
+  } catch { return false; }
 }
 export const buzz = p => { if (soundPrefs().vibrate) try { navigator.vibrate?.(p); } catch {} };
 
