@@ -43,7 +43,21 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none
-          script: node android/test/run.js android/app/build/outputs/apk/debug/app-debug.apk 2>&1 | tee android/test/out/result.txt; exit ${PIPESTATUS[0]}
+          script: node android/test/run.js android/app/build/outputs/apk/debug/app-debug.apk
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: hush-android, path: android/test/out, if-no-files-found: ignore, retention-days: 14 }
+  # Puts the built app and the test pictures on a branch of their own, so they can be fetched with git.
+  publish:
+    needs: build
+    if: always() && needs.build.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: hush-android, path: out }
+      - env: { TOKEN: "${{ github.token }}", FROM: "${{ github.sha }}" }
+        run: |
+          cd out && git init -q -b android-build && git add -A && git -c user.name=build -c user.email=build@users.noreply.github.com commit -qm "Build of $FROM"
+          git push -qf "https://x-access-token:$TOKEN@github.com/${{ github.repository }}.git" android-build
