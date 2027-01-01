@@ -1,0 +1,49 @@
+name: Android app
+on:
+  push:
+    branches: [android-app]
+    paths: ["android/**", ".github/workflows/android.yml"]
+permissions:
+  contents: read
+concurrency: { group: android, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.14.3" }
+      - run: ./android/get-webrtc.sh
+      - name: Build
+        working-directory: android
+        run: |
+          set -o pipefail; mkdir -p test/out
+          gradle --no-daemon assembleRelease assembleDebug 2>&1 | tee test/out/build.txt
+          cp app/build/outputs/apk/release/*.apk test/out/hush-unsigned.apk; cp "$(ls -d $ANDROID_HOME/build-tools/*/ | tail -1)lib/apksigner.jar" test/out/
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Hush server and viewer
+        run: |
+          docker run -d -p 27017:27017 mongo:7
+          (cd server && npm ci --no-audit --no-fund) && (cd web && npm ci --no-audit --no-fund && npx vite build)
+          cd android/test && npm init -y >/dev/null && npm i --no-audit --no-fund playwright
+          sudo apt-get install -yq ffmpeg >/dev/null
+      - name: Allow the emulator to use the processor's virtualisation
+        run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Try it on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none
+          script: node android/test/run.js android/app/build/outputs/apk/debug/app-debug.apk 2>&1 | tee android/test/out/result.txt; exit ${PIPESTATUS[0]}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: hush-android, path: android/test/out, if-no-files-found: ignore, retention-days: 14 }

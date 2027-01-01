@@ -1,0 +1,29 @@
+plugins { id "com.android.application" }
+def site = "hushappchat.duckdns.org"
+android {
+  namespace "org.duckdns.hushappchat"
+  compileSdk 36
+  defaultConfig {
+    applicationId "org.duckdns.hushappchat"
+    minSdk 26
+    targetSdk 35
+    versionCode 1
+    versionName "1.0"
+    resValue "string", "site", "https://$site/?app=1"
+    resValue "string", "asset_statements", "[{\\\"relation\\\":[\\\"delegate_permission/common.handle_all_urls\\\"],\\\"target\\\":{\\\"namespace\\\":\\\"web\\\",\\\"site\\\":\\\"https://$site\\\"}}]"
+    buildConfigField "String", "SERVER", "\"https://$site\""
+  }
+  buildFeatures { buildConfig true; resValues true }
+  buildTypes {
+    release { ndk { abiFilters "arm64-v8a", "armeabi-v7a" } } // signed afterwards, the key is never in this repository
+    debug { ndk { abiFilters "x86_64" }; buildConfigField "String", "SERVER", "\"http://10.0.2.2:3900\"" } // only for the emulator test
+  }
+  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+  packaging { jniLibs { useLegacyPackaging true } } // smaller download
+  lint { checkReleaseBuilds false }
+}
+dependencies {
+  implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.6.2"
+  implementation("io.socket:socket.io-client:2.1.2") { exclude group: "org.json", module: "json" }
+  implementation files("libs/webrtc.aar") // made by get-webrtc.sh
+}
