@@ -39,7 +39,7 @@ launch() { # shape, ocpus, memory in GB (the last two only for the Arm shape)
 # "bash create.sh micro" uses the small free AMD server, for when the Arm ones are full.
 if [ -z "$ID" ]; then
   if [ "${1:-}" = micro ]; then launch VM.Standard.E2.1.Micro || true
-  else launch VM.Standard.A1.Flex 2 12 || launch VM.Standard.A1.Flex 1 6 || true; fi
+  else launch VM.Standard.A1.Flex 2 12 || { sleep 75; false; } || launch VM.Standard.A1.Flex 1 6 || true; fi
 fi
 [ -n "$ID" ] || { echo "The server could not be created. If it says out of capacity, run this again later."; exit 1; }
 IP=""; for _ in 1 2 3 4 5 6; do IP=$(one oci compute instance list-vnics --instance-id "$ID" --query 'data[0]."public-ip"'); [ -n "$IP" ] && break; sleep 5; done
