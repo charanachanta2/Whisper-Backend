@@ -2,7 +2,7 @@
 // visible drop in quality.
 //
 //  * Photos  -> re-encoded as WebP (visually the same at q82, usually 30-60%
-//               smaller than the JPEG the phone sends), capped at 2048px on the
+//               smaller than the JPEG the phone sends), capped at 1600px on the
 //               long edge, camera metadata (incl. GPS location) removed, plus a
 //               small thumbnail for chat bubbles / lists. Done instantly while
 //               the upload request is open.
@@ -29,7 +29,7 @@ try {
   console.warn("[media] sharp is not installed -- photos will be stored as uploaded.");
 }
 
-const IMAGE_MAX_PX = Number(process.env.IMAGE_MAX_PX) || 2048;
+const IMAGE_MAX_PX = Number(process.env.IMAGE_MAX_PX) || 1600;
 const IMAGE_QUALITY = Number(process.env.IMAGE_QUALITY) || 82;
 const THUMB_PX = 480;
 const VIDEO_ON = String(process.env.VIDEO_COMPRESSION || "on").toLowerCase() !== "off" && !process.env.VERCEL; // serverless hosts can't run background jobs

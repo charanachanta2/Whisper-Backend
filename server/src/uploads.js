@@ -4,7 +4,7 @@ const config = require("./config"), storage = require("./storage");
 const { optimizeImage, createVideoCompressor } = require("./media");
 const DIR = path.join(config.dataDir, "uploads"), TMP = path.join(config.dataDir, "tmp");
 fs.mkdirSync(DIR, { recursive: true }); fs.rmSync(TMP, { recursive: true, force: true }); fs.mkdirSync(TMP, { recursive: true });
-const MAX = 100 * 1024 * 1024;
+const MAX = 30 * 1024 * 1024;
 // The extension always comes from this list, never from the sender, so an upload can't pose as a web page.
 const TYPES = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif", "image/heic": ".heic", "image/heif": ".heif", "video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm", "audio/webm": ".weba", "audio/mp4": ".m4a", "audio/mpeg": ".mp3", "audio/ogg": ".ogg", "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/aac": ".aac", "audio/x-m4a": ".m4a" };
 const keys = new Map();
@@ -15,9 +15,12 @@ const videos = storage.enabled
 async function receive(req, userId) {
   const mime = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase(), ext = TYPES[mime];
   if (!ext) throw Object.assign(new Error("That file type isn't supported."), { status: 415 });
+  // Too big: say so before reading it, and drop the connection so the unread rest can't spill into the next request.
+  const tooBig = () => { req.res?.set("connection", "close"); return Object.assign(new Error("Videos and files can be up to 30 MB."), { status: 413 }); };
+  if (Number(req.headers["content-length"]) > MAX) throw tooBig();
   const stem = `${Date.now()}-${crypto.randomBytes(12).toString("hex")}`, tmp = path.join(TMP, `${stem}.part`);
   let size = 0;
-  const cap = new Transform({ transform(c, _, cb) { size += c.length; cb(size > MAX ? Object.assign(new Error("Files can be up to 100 MB."), { status: 413 }) : null, c); } });
+  const cap = new Transform({ transform(c, _, cb) { size += c.length; cb(size > MAX ? tooBig() : null, c); } });
   try {
     await pipeline(req, cap, fs.createWriteStream(tmp));
     if (!size) throw Object.assign(new Error("That file is empty."), { status: 400 });

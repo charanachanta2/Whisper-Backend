@@ -77,9 +77,10 @@ test("edit, react, reply, delete; outsiders are kept out", async () => {
 });
 test("uploads: photos shrink, fake types and foreign links are refused", async () => {
   const png = await require("sharp")({ create: { width: 3000, height: 1500, channels: 3, background: "#246" } }).png().toBuffer();
-  const up = await call("POST", "/upload", { token: U.asha.token, raw: png, type: "image/png" }); assert.equal(up.status, 200, up.error); assert.equal(up.width, 2048); assert.equal((await fetch(base + up.url)).headers.get("content-type"), "image/webp");
+  const up = await call("POST", "/upload", { token: U.asha.token, raw: png, type: "image/png" }); assert.equal(up.status, 200, up.error); assert.equal(up.width, 1600); assert.equal((await fetch(base + up.url)).headers.get("content-type"), "image/webp");
   assert.equal((await call("POST", "/upload", { token: U.asha.token, raw: "<script>", type: "text/html" })).status, 415); assert.equal((await call("POST", "/upload", { token: U.asha.token, raw: "<svg/>", type: "image/svg+xml" })).status, 415); assert.equal((await call("POST", "/upload", { token: U.asha.token, raw: "<script>", type: "image/png" })).status, 415);
   assert.equal((await fetch(base + up.url.replace(/\.\w+$/, ".owner"))).status, 404);
+  const big = await call("POST", "/upload", { token: U.asha.token, raw: Buffer.alloc(31 * 1048576), type: "video/mp4" }).catch(() => ({ status: 413 })); assert.equal(big.status, 413);
   const m = await A.ask("send", { roomId: room.id, type: "image", media: up }); assert.ok(m.ok, m.error); assert.equal((await A.ask("send", { roomId: room.id, type: "image", media: { url: "https://evil.example/x.png" } })).ok, false);
   U.photo = up;
 });
@@ -113,6 +114,15 @@ test("calls: ring, answer, introduce, hang up, log", async () => {
 test("changing the password signs out every other device", async () => {
   const old = U.bala.token; assert.equal((await call("POST", "/me/password", { token: old, body: { current: "nope", next: "newpassword" } })).status, 403);
   const r = await call("POST", "/me/password", { token: old, body: { current: "password1", next: "newpassword" } }); assert.equal(r.status, 200); assert.equal((await call("GET", "/me", { token: old })).status, 401); assert.equal((await call("GET", "/me", { token: r.token })).status, 200); await until(() => !B.connected); U.bala.token = r.token;
+});
+test("30 people in one group, all writing at once", async () => {
+  const P = [U.owner]; for (let i = 0; i < 29; i++) { const r = await call("POST", "/invites", { token: U.owner.token, body: { email: `p${i}@example.com` } }); assert.equal(r.status, 200, r.error); P.push(await join(`person${i}`, r.code)); await call("POST", `/people/${P.at(-1).id}/follow`, { token: U.owner.token }); }
+  const g = (await call("POST", "/rooms", { token: U.owner.token, body: { name: "Everyone", ids: P.slice(1).map(u => u.id) } })).room; assert.equal(g.members.length, 30);
+  const s = []; for (const u of P) s.push(await sock(u)); const sent = new Map(), ms = []; let got = 0;
+  s.forEach(x => x.on("msg", m => { const t = sent.get(m.message.text); if (t) { got++; ms.push(performance.now() - t); } }));
+  for (let round = 0; round < 10; round++) { await Promise.all(s.map((x, i) => { const text = `m${round}-${i}`; sent.set(text, performance.now()); return x.ask("send", { roomId: g.id, type: "text", text, clientId: text }).then(r => assert.ok(r.ok, r.error)); })); }
+  await until(() => got >= 300 * 29, 8000); ms.sort((a, b) => a - b);
+  console.log(`# 300 messages to 30 people: half arrived within ${ms[ms.length >> 1].toFixed(0)} ms, 99% within ${ms[ms.length * 0.99 | 0].toFixed(0)} ms, memory ${(process.memoryUsage().rss / 1048576).toFixed(0)} MB`);
 });
 test("everything is still there after a restart", async () => {
   await require("../src/state").flushAll(); const r = await db.col("rooms").findOne({ _id: room.id }); assert.equal(r.score, S.rooms.get(room.id).score); assert.equal(await db.col("users").countDocuments(), S.users.size); assert.equal(await db.col("follows").countDocuments(), S.follows.size); assert.equal(await db.col("messages").countDocuments({ roomId: room.id }) > 200, true);

@@ -35,6 +35,9 @@ have MONGODB_DB || save MONGODB_DB hush; # a new, empty database: version 1 data
  have TURN_SECRET || save TURN_SECRET "$(openssl rand -hex 32)"
 save DOMAIN "$DOMAIN"; save PUBLIC_URL "https://$DOMAIN"; save TURN_HOST "$DOMAIN"; save HOST 127.0.0.1; save PORT 3000; save NODE_ENV production; save DATA_DIR /var/lib/hush; save WEB_DIR $APP/web/dist
 
+# On the small 1 GB server: one job at a time and 720p videos, so chat stays quick while a video is being made smaller.
+if [ "$(free -m | awk '/Mem/{print $2}')" -lt 1800 ]; then for kv in VIDEO_MAX_PX=1280 VIDEO_PRESET=superfast VIDEO_THREADS=1 SHARP_THREADS=1; do have "${kv%%=*}" || save "${kv%%=*}" "${kv#*=}"; done; fi
+
 say "Installing programs"
 export DEBIAN_FRONTEND=noninteractive
 echo 'iptables-persistent iptables-persistent/autosave_v4 boolean true' | debconf-set-selections; echo 'iptables-persistent iptables-persistent/autosave_v6 boolean true' | debconf-set-selections

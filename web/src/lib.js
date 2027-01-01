@@ -27,15 +27,17 @@ export function upload(blob, onProgress) {
 export const connect = t => io({ auth: { token: t }, transports: ["websocket", "polling"], reconnectionDelay: 400, reconnectionDelayMax: 4000, timeout: 10000 });
 
 // ---- Photos, videos
-export async function shrink(file, max = 2048) {
+export async function shrink(file, max = 1600) {
   if (!file.type.startsWith("image/") || file.type === "image/gif") return file;
   try {
     const b = await createImageBitmap(file, { imageOrientation: "from-image" }); const k = Math.min(1, max / Math.max(b.width, b.height));
-    if (k === 1 && file.size < 900e3 && /jpeg|png|webp/.test(file.type)) return file;
+    if (k === 1 && file.size < 400e3 && /jpeg|png|webp/.test(file.type)) return file;
     const c = document.createElement("canvas"); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); c.getContext("2d").drawImage(b, 0, 0, c.width, c.height);
-    return (await new Promise(ok => c.toBlob(ok, "image/jpeg", 0.86))) || file;
+    return (await new Promise(ok => c.toBlob(ok, "image/jpeg", 0.82))) || file;
   } catch { return file; }
 }
+// Checked after shrink(), so a big photo is fine and only a big video is refused.
+export const tooBig = f => f.size > 30 * 1048576 && (f.type.startsWith("video/") ? `Videos can be up to 30 MB. This one is ${Math.ceil(f.size / 1048576)} MB.` : "That file is over 30 MB.");
 export const mediaInfo = (file, url) => new Promise(ok => {
   const done = v => ok({ width: null, height: null, duration: null, ...v }); setTimeout(() => done({}), 5000);
   if (file.type.startsWith("image/")) { const i = new Image(); i.onload = () => done({ width: i.naturalWidth, height: i.naturalHeight }); i.onerror = () => done({}); i.src = url; }

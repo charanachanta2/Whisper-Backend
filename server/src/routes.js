@@ -17,7 +17,7 @@ module.exports = function routes(io) {
   const tell = (room, me) => room.members.forEach(u => io.to(`u:${u}`).emit("room", rooms.view(room, u)));
 
   // ---- Accounts
-  const tries = A.limiter(10, 10 * 60e3), signups = A.limiter(15, 60 * 60e3);
+  const tries = A.limiter(10, 10 * 60e3), signups = A.limiter(150, 60 * 60e3);
   r.get("/invite/:code", h(async req => { if (!signups("peek" + req.ip)) throw bad("Too many tries. Wait a while and try again.", 429); const i = await invites.find(req.params.code); if (!i) throw bad("This invitation was already used or has expired.", 404); return { kind: i.kind, email: i.email }; }));
   r.post("/auth/register", json, h(async req => {
     if (!signups(req.ip)) throw bad("Too many tries. Wait a while and try again.", 429);

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { Heart, MessageCircle, MoreHorizontal, Volume2, VolumeX, Plus, Trash2, Pencil, Eye, Lock, Send, Bell, Repeat2, Music2, UsersRound, AtSign, Type, Image as Img, Check } from "lucide-react";
 import { useStore, S, go, back, toast, tryIt, set, openDm } from "./store.js";
-import { get, post, patch, del, pick, shrink, mediaInfo, upload, ago, disk } from "./lib.js";
+import { get, post, patch, del, pick, shrink, tooBig, mediaInfo, upload, ago, disk } from "./lib.js";
 import { Avatar, IconBtn, Btn, Sheet, Empty, Confirm, Pickable, Row, Loading, Screen, Switch, SearchBox, useAuto } from "./ui.jsx";
 import { useFriends } from "./chat.jsx";
 
@@ -51,7 +51,7 @@ const INKS = ["#ffffff", "#0b1214", "#a9e6d6", "#ffd76a", "#ff5b6a", "#8fb8ff"];
 export function Create({ kind: k0 }) {
   const [kind, setKind] = useState(k0 || "post"), [file, setFile] = useState(null), [text, setText] = useState(""), [aud, setAud] = useState(null), [music, setMusic] = useState(null), [over, setOver] = useState([]), [sel, setSel] = useState(null), [mention, setMention] = useState([]), [who, setWho] = useState(false), [songs, setSongs] = useState(false), [prog, setProg] = useState(null), box = useRef(), friends = useFriends(), ta = useAuto(text);
   useEffect(() => () => { stopSong(); }, []); useEffect(() => () => file && URL.revokeObjectURL(file.url), [file]);
-  const choose = async () => { const [f0] = await pick("image/*,video/*"); if (!f0) return; if (f0.size > 100 * 1048576) return toast("Files can be up to 100 MB.", true); const f = await shrink(f0), url = URL.createObjectURL(f), info = await mediaInfo(f, url); if (f.type.startsWith("video/") && info.duration > 61) return toast("Videos can be up to 60 seconds.", true); setFile({ f, url, info }); setOver([]); };
+  const choose = async () => { const [f0] = await pick("image/*,video/*"); if (!f0) return; const f = await shrink(f0), big = tooBig(f); if (big) return toast(big, true); const url = URL.createObjectURL(f), info = await mediaInfo(f, url); if (f.type.startsWith("video/") && info.duration > 61) return toast("Videos can be up to 60 seconds.", true); setFile({ f, url, info }); setOver([]); };
   const drag = o => e => { e.stopPropagation(); setSel(o.id); const r = box.current.getBoundingClientRect(); e.currentTarget.setPointerCapture(e.pointerId); const el = e.currentTarget; el.onpointermove = m => setOver(l => l.map(x => (x.id === o.id ? { ...x, x: Math.min(0.97, Math.max(0.03, (m.clientX - r.left) / r.width)), y: Math.min(0.97, Math.max(0.03, (m.clientY - r.top) / r.height)) } : x))); el.onpointerup = el.onpointercancel = () => { el.onpointermove = null; }; };
   const cur = over.find(o => o.id === sel), tweak = p => setOver(l => l.map(o => (o.id === sel ? { ...o, ...p } : o)));
   const share = async () => { setProg(0.01); const r = await tryIt(async () => { let media = null; if (file) media = { ...file.info, ...Object.fromEntries(Object.entries(await upload(file.f, p => setProg(Math.max(0.01, p * 0.95)))).filter(([, v]) => v != null)) }; return post(kind === "story" ? "/stories" : "/posts", { text, media, audience: aud, music, overlays: over.filter(o => o.text.trim()), mentions: mention }); }, kind === "story" ? "Added to your day" : "Shared"); setProg(null); if (r) { set(s => ({ feed: s.feed + 1, tab: "moments" })); back(); } };
