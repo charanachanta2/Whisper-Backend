@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { Mic, MicOff, Video, VideoOff, PhoneOff, Phone, RefreshCw, MonitorUp, Minimize2 } from "lucide-react";
+import { Mic, MicOff, Video, VideoOff, PhoneOff, Phone, RefreshCw, MonitorUp, Minimize2, Volume2 } from "lucide-react";
 import { useStore, set } from "./store.js";
 import { mmss } from "./lib.js";
 import { Avatar, IconBtn } from "./ui.jsx";
 import * as Call from "./call.js";
 function Vid({ stream, mirror, muted, tick }) { const r = useRef(); useEffect(() => { const e = r.current; if (e && e.srcObject !== stream) e.srcObject = stream; e?.play().catch(() => {}); }, [stream, tick]); return <video ref={r} autoPlay playsInline muted={muted} className={mirror ? "mirror" : ""} />; }
-// Listens to the other person and turns their loudness into the weight of their name.
-function Speaking({ stream, children, tick }) { const el = useRef(); useEffect(() => { if (!stream?.getAudioTracks().length) return; let raf, v = 0, c; try { c = new AudioContext(); const a = c.createAnalyser(); a.fftSize = 512; c.createMediaStreamSource(stream).connect(a); const b = new Uint8Array(512); const f = () => { a.getByteTimeDomainData(b); let p = 0; for (const x of b) p = Math.max(p, Math.abs(x - 128) / 128); v += (Math.min(1, p * 2.2) - v) * (p * 2.2 > v ? .45 : .1); if (el.current) el.current.style.fontWeight = Math.round(260 + v * 600); raf = requestAnimationFrame(f); }; f(); } catch {} return () => { cancelAnimationFrame(raf); c?.close(); }; }, [stream, tick]); return <h2 ref={el}>{children}</h2>; }
+// Turns the other person's loudness into the weight of their name.
+function Speaking({ id, children }) { const el = useRef(); useEffect(() => { if (!id) return; let raf, v = 0; const f = () => { const p = Math.min(1, Call.level(id) * 2.6); v += (p - v) * (p > v ? .45 : .1); if (el.current) el.current.style.fontWeight = Math.round(260 + v * 600); raf = requestAnimationFrame(f); }; f(); return () => cancelAnimationFrame(raf); }, [id]); return <h2 ref={el}>{children}</h2>; }
 export function CallView() {
   const c = useStore(s => s.call), room = useStore(s => s.rooms.find(r => r.id === c?.roomId)), me = useStore(s => s.me), [, tick] = useState(0); useEffect(() => { const t = setInterval(() => tick(n => n + 1), 1000); return () => clearInterval(t); }, []); if (!c) return null;
   const secs = c.answeredAt ? Math.max(0, (Date.now() - c.answeredAt) / 1000) : 0, weak = Object.values(c.links || {}).some(x => x === "disconnected" || x === "failed"), status = c.state === "live" ? (weak ? "Reconnecting" : mmss(secs)) : c.state === "ringing" ? "Ringing" : "Calling"; const hide = () => set({ call: { ...c, big: false } }); const one = c.peers.length === 1 ? c.peers[0] : null;
-  return <><div className="sink" aria-hidden="true">{c.peers.map(p => <Vid key={p.peerId} stream={Call.streams.get(p.peerId)} tick={c.tick} />)}</div>
+  return <>{c.silent && <button type="button" className="hear glass" onClick={Call.hear}><Volume2 size={20} />Tap to hear them</button>}
     {!c.big ? <button type="button" className="minicall glass" onClick={() => set({ call: { ...c, big: true } })}><i className="live" /><b>{c.name}</b>{status}</button> : <section className="callscreen" role="dialog" aria-label="Call">
-      {!c.peers.length || (one && !one.video) ? <div className="solo"><Avatar user={one?.user || room?.other || { name: c.name }} size={156} big score={Math.max(1, room?.score || 0)} inside={Boolean(one)} /><Speaking stream={one && Call.streams.get(one.peerId)} tick={c.tick}>{c.name}</Speaking><p>{status}</p>{one?.muted && <small className="pill glass"><MicOff size={14} />Muted</small>}</div>
+      {!c.peers.length || (one && !one.video) ? <div className="solo"><Avatar user={one?.user || room?.other || { name: c.name }} size={156} big score={Math.max(1, room?.score || 0)} inside={Boolean(one)} /><Speaking id={one?.peerId}>{c.name}</Speaking><p>{status}</p>{one?.muted && <small className="pill glass"><MicOff size={14} />Muted</small>}</div>
         : <div className={"tiles n" + c.peers.length}>{c.peers.map(p => <div className="tile" key={p.peerId}>{p.video ? <Vid stream={Call.streams.get(p.peerId)} muted tick={c.tick} /> : <Avatar user={p.user} size={92} />}<span className="pill glass">{p.muted && <MicOff size={13} />}{p.user.name.split(" ")[0]}</span></div>)}</div>}
       {(c.camera || c.sharing) && <div className="self"><Vid key={String(c.back) + c.camera} stream={Call.localStream()} muted mirror={!c.back} tick={c.tick} /></div>}
       <div className="ctop"><IconBtn icon={Minimize2} className="glass" label="Shrink call" onClick={hide} />{(c.peers.length > 1 || one?.video) && <span className="pill glass">{status}</span>}</div>

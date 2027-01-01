@@ -74,6 +74,8 @@ function attach(io, socket) {
     toRoom(io, room, "call:update", view(c));
     return { call: view(c), ice: iceServers(me) };
   });
+  // Technical numbers only: packets and loudness totals, no sound and no names.
+  on("call:report", d => { const n = v => Math.round((Number(v) || 0) * 1000) / 1000, t = v => String(v || "").replace(/[^\w ":{},.-]/g, "").slice(0, 90); console.log(`[call] ${t(d.device)}: received ${n(d.in)} packets (loudness ${n(d.heard)}), sent ${n(d.out)} (loudness ${n(d.said)}), mic ${t(d.mic)}, player ${t(d.player)}`); return {}; });
   on("call:signal", ({ roomId, peerId, to, data }) => {
     const { c } = mine(roomId, peerId), t = c.peers.get(to); if (!t) return {};
     if (JSON.stringify(data || null).length > 200000) fail("Invalid call.");

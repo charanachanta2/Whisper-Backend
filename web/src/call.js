@@ -1,9 +1,9 @@
 // Voice and video calls. Each pair of people has one direct connection; the person
 // with the larger id always makes the offer, so the two sides never talk over each other.
 import { S, set, ask, toast } from "./store.js";
-import * as L from "./lib.js";
+import * as L from "./lib.js"; import * as Voice from "./voice.js";
 let peerId = null, roomId = null, ice = [], local = null, screen = null, facing = "user", peers = new Map(), stopRing = null, lock = null, statTimer;
-export const streams = new Map(); // peerId -> MediaStream
+export const streams = new Map(); // peerId -> their picture (voices are played by voice.js)
 const bump = () => set(s => ({ call: s.call && { ...s.call, tick: (s.call.tick || 0) + 1 } }));
 const upd = p => set(s => ({ call: s.call && { ...s.call, ...p } }));
 export const localStream = () => local;
@@ -15,10 +15,10 @@ function peer(id) {
   const pc = new RTCPeerConnection({ iceServers: ice, bundlePolicy: "max-bundle" }); const offerer = peerId > id;
   p = { id, pc, offerer, waiting: [], q: Promise.resolve() }; peers.set(id, p); const stream = new MediaStream(); streams.set(id, stream);
   pc.onicecandidate = e => e.candidate && signal(id, { ice: e.candidate });
-  pc.ontrack = e => { stream.getTracks().filter(t => t.kind === e.track.kind).forEach(t => stream.removeTrack(t)); stream.addTrack(e.track); e.track.onunmute = bump; bump(); };
+  pc.ontrack = e => { if (e.track.kind === "audio") { Voice.play(id, e.track); e.track.onunmute = () => { Voice.play(id, e.track); bump(); }; return bump(); } stream.getTracks().filter(t => t.kind === e.track.kind).forEach(t => stream.removeTrack(t)); stream.addTrack(e.track); e.track.onunmute = bump; bump(); };
   pc.onconnectionstatechange = () => {
     upd({ links: { ...S().call?.links, [id]: pc.connectionState } });
-    clearTimeout(p.fix); if (pc.connectionState === "failed") restart(p); else if (pc.connectionState === "disconnected") p.fix = setTimeout(() => pc.connectionState !== "connected" && restart(p), 2500); else if (pc.connectionState === "connected") p.tries = 0;
+    clearTimeout(p.fix); if (pc.connectionState === "failed") restart(p); else if (pc.connectionState === "disconnected") p.fix = setTimeout(() => pc.connectionState !== "connected" && restart(p), 2500); else if (pc.connectionState === "connected") { p.tries = 0; Voice.resume(); if (!p.checked) { p.checked = true; setTimeout(() => check(p), 6000); } }
   };
   if (offerer) { for (const k of ["audio", "video"]) pc.addTransceiver(track(k) || k, { direction: "sendrecv", streams: local ? [local] : [] }); tune(pc); offer(p); }
   return p;
@@ -38,12 +38,27 @@ async function onSignal({ roomId: r, from, data }) {
     for (const c of p.waiting.splice(0)) await pc.addIceCandidate(c).catch(() => {});
   }).catch(e => console.warn("signal", e));
 }
-const closePeer = id => { const p = peers.get(id); if (p) { clearTimeout(p.fix); p.pc.onconnectionstatechange = null; p.pc.close(); } peers.delete(id); streams.delete(id); };
+// How loud they are right now, 0 to 1.
+export const level = id => { try { return peers.get(id)?.pc.getReceivers().find(r => r.track.kind === "audio")?.getSynchronizationSources()[0]?.audioLevel || 0; } catch { return 0; } };
+// Six seconds in, notes whether sound is flowing both ways (numbers only, never the sound), so a silent call can be explained from the server's log.
+async function check(p) {
+  if (peers.get(p.id) !== p) return; const o = { in: 0, out: 0, heard: 0, said: 0 };
+  try { (await p.pc.getStats()).forEach(s => { if (s.type === "inbound-rtp" && s.kind === "audio") { o.in = s.packetsReceived; o.heard = s.totalAudioEnergy; } if (s.type === "outbound-rtp" && s.kind === "audio") o.out = s.packetsSent; if (s.type === "media-source" && s.kind === "audio") o.said = s.totalAudioEnergy; }); } catch {}
+  const m = track("audio"); if (!o.out || m?.muted || m?.readyState !== "live") freshMic(); Voice.resume();
+  ask("call:report", { roomId, ...o, mic: m ? `${m.readyState}${m.muted ? " muted" : ""}` : "none", player: JSON.stringify(Voice.state(p.id)), device: /iPhone|iPad/.test(navigator.userAgent) ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android" : "other" });
+}
+// A phone call, Siri or another app can take the microphone away for good. Ask for it again and carry on.
+let micBusy = false;
+async function freshMic() { if (micBusy || !peerId || !local || document.hidden) return; micBusy = true; try { const mine = peerId, t = (await navigator.mediaDevices.getUserMedia({ audio: SOUND })).getAudioTracks()[0]; if (peerId !== mine || !local) return t.stop(); local.getAudioTracks().forEach(x => { x.onended = x.onmute = null; x.stop(); local.removeTrack(x); }); t.enabled = !S().call?.muted; local.addTrack(t); watchMic(); await swap("audio", t); Voice.resume(); } catch {} finally { micBusy = false; } }
+function watchMic() { const t = track("audio"); if (!t) return; t.onended = freshMic; t.onmute = () => setTimeout(() => t.muted && track("audio") === t && freshMic(), 2500); }
+document.addEventListener("visibilitychange", () => { const t = !document.hidden && track("audio"); if (t && (t.readyState !== "live" || t.muted)) freshMic(); });
+const closePeer = id => { Voice.stop(id); const p = peers.get(id); if (p) { clearTimeout(p.fix); p.pc.onconnectionstatechange = null; p.pc.close(); } peers.delete(id); streams.delete(id); };
 const swap = (kind, t) => Promise.all([...peers.values()].map(p => p.pc.getTransceivers().find(x => x.receiver.track.kind === kind)?.sender.replaceTrack(t)));
 
+const SOUND = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 async function devices(video) {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error("Calls need a secure (https) address.");
-  const sound = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, pic = { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };
+  const sound = SOUND, pic = { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };
   try { return await navigator.mediaDevices.getUserMedia({ audio: sound, video: video ? pic : false }); }
   catch (e) {
     if (video && e.name !== "NotAllowedError") try { const m = await navigator.mediaDevices.getUserMedia({ audio: sound }); toast("No camera found, so you joined with voice only."); return m; } catch {}
@@ -52,11 +67,11 @@ async function devices(video) {
 }
 export async function join(id, { video = false, start = false } = {}) {
   if (peerId) return roomId === id ? upd({ big: true }) : toast("You're already in a call.");
-  quiet(); peerId = L.uid(); roomId = id; const mine = peerId; facing = "user";
+  quiet(); Voice.prepare(silent => S().call && Boolean(S().call.silent) !== silent && upd({ silent })); peerId = L.uid(); roomId = id; const mine = peerId; facing = "user";
   const room = S().rooms.find(r => r.id === id);
   set({ ring: null, call: { roomId: id, name: room?.name || "Call", video, camera: video, muted: false, big: true, state: start ? "calling" : "joining", peers: [], links: {} } });
   try {
-    local = await devices(video); if (peerId !== mine) { local.getTracks().forEach(t => t.stop()); return; }
+    local = await devices(video); if (peerId !== mine) { local.getTracks().forEach(t => t.stop()); return; } watchMic();
     const r = await ask("call:join", { roomId: id, peerId, video: Boolean(local.getVideoTracks()[0]), start }); if (!r.ok) throw new Error(r.error); if (peerId !== mine) return;
     ice = r.ice; upd({ camera: Boolean(local.getVideoTracks()[0]) }); onUpdate(r.call); if (!r.call.answeredAt && !stopRing) stopRing = L.play("ring", { loop: true, name: "Signal" });
     lock = await navigator.wakeLock?.request("screen").catch(() => null);
@@ -64,7 +79,7 @@ export async function join(id, { video = false, start = false } = {}) {
 }
 export function rejoin() { if (peerId) ask("call:join", { roomId, peerId }).then(r => { if (r.ok) { onUpdate(r.call); peers.forEach(p => p.pc.connectionState !== "connected" && restart(p)); } else if (!r.offline) end("The call ended."); }); }
 export const quiet = () => { stopRing?.(); stopRing = null; navigator.vibrate?.(0); clearInterval(statTimer); };
-function end(why) { peerId = null; roomId = null; quiet(); [...peers.keys()].forEach(closePeer); local?.getTracks().forEach(t => t.stop()); screen?.getTracks().forEach(t => t.stop()); local = screen = null; lock?.release?.().catch(() => {}); lock = null; set({ call: null }); if (why) toast(why); }
+function end(why) { peerId = null; roomId = null; quiet(); [...peers.keys()].forEach(closePeer); local?.getTracks().forEach(t => t.stop()); screen?.getTracks().forEach(t => t.stop()); local = screen = null; Voice.done(); lock?.release?.().catch(() => {}); lock = null; set({ call: null }); if (why) toast(why); }
 export const reset = () => { if (peerId) leave(); quiet(); };
 export function leave() { if (peerId && roomId) ask("call:leave", { roomId, peerId }); end(); }
 export const decline = () => { const r = S().ring; quiet(); set({ ring: null }); if (r) ask("call:decline", { roomId: r.roomId }); };
@@ -93,3 +108,4 @@ export function wire(k) {
   k.on("call:moved", ({ roomId: r }) => r === roomId && end("This call moved to your other device."));
   k.on("call:end", ({ roomId: r, reason }) => { set(s => { const c = { ...s.calls }; delete c[r]; return { calls: c }; }); if (S().ring?.roomId === r) { quiet(); set({ ring: null }); } if (r === roomId) end({ declined: "They can't talk right now.", "no-answer": "No answer." }[reason] || "Call ended."); });
 }
+export const hear = () => Voice.resume();
