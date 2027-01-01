@@ -8,8 +8,19 @@ function fit() {
   if (navigator.standalone && matchMedia("(orientation: portrait)").matches && missing > 0 && missing <= 100) h = screen.height;
   const keys = Boolean(vv && vv.scale < 1.05 && typing() && h - vv.height > 160);
   if (keys) { h = vv.height; if (window.scrollY) window.scrollTo(0, 0); }
-  root.style.setProperty("--h", Math.round(h) + "px"); root.style.setProperty("--vt", (keys ? Math.round(vv.offsetTop) : 0) + "px"); root.toggleAttribute("data-keys", keys);
+  root.style.setProperty("--h", Math.round(h) + "px"); root.style.setProperty("--vt", (keys ? Math.round(vv.offsetTop) : 0) + "px"); const opened = keys && !root.hasAttribute("data-keys"); root.toggleAttribute("data-keys", keys);
+  // The box you're typing in moves clear of both the keyboard and the bar.
+  if (opened) setTimeout(() => { const e = document.activeElement; if (e?.closest(".body,.sb,.home")) { e.scrollIntoView({ block: "center" }); if (window.scrollY) window.scrollTo(0, 0); } }, 60);
 }
-fit(); let t; const soon = () => { fit(); clearTimeout(t); t = setTimeout(fit, 350); };
+// iOS doesn't say when a text box disappears along with its keyboard, which left the app squeezed into the top half.
+// So while the keyboard seems to be up, keep checking.
+let held = false, watch = 0; const check = () => { if (!held) fit(); if (!root.hasAttribute("data-keys")) { clearInterval(watch); watch = 0; } };
+new MutationObserver(() => { if (root.hasAttribute("data-keys") && !watch) watch = setInterval(check, 250); }).observe(root, { attributes: true, attributeFilter: ["data-keys"] });
+// Tapping a button while typing used to close the keyboard first. Everything moved, the tap missed, and you had to tap again.
+// Now the keyboard stays until the tap has done its work, and nothing moves under a finger.
+document.addEventListener("mousedown", e => { if (typing() && e.target.closest?.("button") && !e.target.closest("input,textarea,label")) e.preventDefault(); });
+window.addEventListener("pointerdown", () => { held = true; }, true); for (const e of ["pointerup", "pointercancel"]) window.addEventListener(e, () => setTimeout(() => { held = false; fit(); }, 80), true);
+document.addEventListener("visibilitychange", () => { if (document.hidden && typing()) document.activeElement.blur(); });
+fit(); let t; const soon = () => { if (!held) fit(); clearTimeout(t); t = setTimeout(fit, 350); };
 for (const e of ["resize", "orientationchange", "pageshow", "focusin", "focusout"]) window.addEventListener(e, soon);
-document.addEventListener("visibilitychange", soon); vv?.addEventListener("resize", fit); vv?.addEventListener("scroll", fit);
+document.addEventListener("visibilitychange", soon); const calmFit = () => { if (!held) fit(); }; vv?.addEventListener("resize", calmFit); vv?.addEventListener("scroll", calmFit);

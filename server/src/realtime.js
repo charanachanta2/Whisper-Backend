@@ -2,7 +2,7 @@ const { Server } = require("socket.io");
 const config = require("./config");
 const { S, touch, roomsOf } = require("./state");
 const { userFor } = require("./auth");
-const { person, settingsOf } = require("./social");
+const { person, settingsOf, connected } = require("./social");
 const messages = require("./messages");
 const notify = require("./notify");
 const rooms = require("./rooms");
@@ -63,7 +63,7 @@ function start(server) {
     on("typing", ({ roomId, typing }) => { const r = roomOf(roomId); r.members.forEach(u => { if (u !== me) io.to(`u:${u}`).emit("typing", { roomId: r.id, userId: me, name: socket.user.name, typing: Boolean(typing) }); }); });
 
     on("send", async d => {
-      const r = roomOf(d.roomId);
+      const r = roomOf(d.roomId); if (r.direct && !connected(me, rooms.otherIn(r, me))) fail("You can text once you both follow each other.");
       const clientId = /^[\w-]{8,64}$/.test(String(d.clientId || "")) ? String(d.clientId) : null;
       const data = { userId: me, userName: socket.user.name, type: "text", text: String(d.text || "").trim().slice(0, 4000), ...(clientId ? { clientId } : {}) };
       if (d.type === "music") { const u = String(d.music?.url || ""); if (!MUSIC.test(u) || u.length > 600) fail("That music link isn't supported."); Object.assign(data, { type: "music", music: { url: u, title: String(d.music.title || "").slice(0, 120), artist: String(d.music.artist || "").slice(0, 120), artworkUrl: null } }); }

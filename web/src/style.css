@@ -104,3 +104,4 @@ body{font-feature-settings:"ss01","cv11";letter-spacing:-.006em}h1,h2,h3{letter-
 /* comments: the list fills the sheet and the box stays at the bottom, round */
 .sb:has(>.comments){display:flex;flex-direction:column}.comments{flex:1 0 auto;align-content:start;padding-bottom:18px}.comments:has(>.mid){align-content:center}
 .composer.inset{border-radius:30px;padding:5px;align-items:center;box-shadow:none;background:#222226;bottom:0}[data-theme=light] .composer.inset{background:#f1f1f3}.composer.inset input:not([type=range]){min-width:0;padding-left:16px}.composer.inset .ib{width:44px;height:44px}
+.locked{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;min-height:60px;padding:10px 20px;font-size:15px;color:var(--soft)}.locked b{color:var(--text);flex:none}.chips .pill{flex:none}

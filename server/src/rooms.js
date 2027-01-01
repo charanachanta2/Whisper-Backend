@@ -1,5 +1,5 @@
 const { S, put, touch, roomsOf } = require("./state");
-const { person, settingsOf } = require("./social");
+const { person, settingsOf, connected } = require("./social");
 const { id } = require("./auth");
 const messages = require("./messages");
 const online = new Map(); // userId -> number of open connections
@@ -24,6 +24,7 @@ function view(room, me) {
     id: room.id, direct: room.direct, name: o ? o.name : room.name, other: o ? person(o) : null, ownerId: room.ownerId,
     members: room.members.map(u => S.users.get(u)).filter(Boolean).map(person), background: room.background || null, photos: room.photos || [],
     last: room.last && room.last.ts > (room.cleared?.[me] || 0) ? room.last : null, unread: room.unread?.[me] || 0, score: room.score || 0,
+    canWrite: !room.direct || Boolean(other && connected(me, other)),
     online: o ? showsOnline(other) && showsOnline(me) && isOnline(other) : false,
     inside: o ? receiptsOn(other) && receiptsOn(me) && inChat(other, room.id) : false, ...receipts(room, me),
   };

@@ -10,13 +10,14 @@ const meForClient = u => ({ ...person(u), bio: u.bio || "", settings: settingsOf
 const canSeeAccount = (viewerId, owner) => owner.id === viewerId || visibilityOf(owner).mode === "everyone" || owner.visibility.ids.includes(viewerId);
 const active = id => { const u = S.users.get(id); return u && u.active !== false ? u : null; };
 const isFollowing = (a, b) => followingOf(a).has(b);
-const connected = (a, b) => isFollowing(a, b) || isFollowing(b, a);
-const friendIds = u => new Set([...followingOf(u), ...followersOf(u)]);
+// Connected means both follow each other. Only then can two people text, call, or see what the other shares.
+const connected = (a, b) => isFollowing(a, b) && isFollowing(b, a);
+const friendIds = u => { const back = followersOf(u); return new Set([...followingOf(u)].filter(x => back.has(x))); };
 // "Only share this with": the chosen people, plus anyone mentioned in it.
 function canViewItem(viewerId, item) {
   if (item.userId === viewerId) return true;
   const owner = active(item.userId);
-  if (!owner || !isFollowing(viewerId, owner.id) || !canSeeAccount(viewerId, owner)) return false;
+  if (!owner || !connected(viewerId, owner.id) || !canSeeAccount(viewerId, owner)) return false;
   return !Array.isArray(item.audience) || item.audience.includes(viewerId) || (item.mentions || []).includes(viewerId);
 }
 const withFlags = (me, u) => ({ ...person(u), followedByMe: isFollowing(me, u.id), followsMe: isFollowing(u.id, me) });

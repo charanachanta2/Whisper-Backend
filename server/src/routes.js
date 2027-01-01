@@ -30,8 +30,7 @@ module.exports = function routes(io) {
     if (!inv) throw bad("This invitation was already used or has expired.", 403);
     if (userByName(username)) { await invites.release(code); throw bad("That username is taken.", 409); }
     const user = put("users", { id: uid, username, name: str(req.body?.name, 60) || username, bio: "", avatarUrl: null, email: inv.email || null, ...pass, active: true, tokenVersion: 0, canInvite: inv.kind === "admin", createdAt: new Date().toISOString() });
-    const host = inv.createdBy && soc.active(inv.createdBy); // start connected to whoever invited you
-    if (host) { const at = new Date().toISOString(); for (const [a, b] of [[uid, host.id], [host.id, uid]]) put("follows", { id: `${a}>${b}`, a, b, createdAt: at }); notify.activity([host.id], { kind: "follow", title: "Your invitation was accepted", body: `${user.name} joined Hush`, tag: `follow-${uid}`, actorId: uid }); }
+    // Nobody is followed automatically and nobody is told: people find each other by searching.
     return { token: A.sign(user), user: soc.meForClient(user) };
   }));
   r.post("/auth/login", json, h(async req => {
@@ -97,21 +96,24 @@ module.exports = function routes(io) {
   const visibleUser = (me, id) => { const u = soc.active(id); if (!u || !soc.canSeeAccount(me, u)) throw bad("This account isn't available.", 404); return u; };
   const seen = (me, ids) => [...ids].map(soc.active).filter(u => u && u.id !== me && soc.canSeeAccount(me, u));
   r.get("/people/search", h(req => { const q = str(req.query.q, 60).toLowerCase(); if (!q) return { users: [] }; const out = []; for (const u of S.users.values()) { if (u.id !== req.user.id && u.active !== false && (u.username.includes(q) || u.name.toLowerCase().includes(q)) && soc.canSeeAccount(req.user.id, u)) out.push(soc.withFlags(req.user.id, u)); if (out.length >= 30) break; } return { users: out }; }));
-  r.get("/people/suggested", h(req => { const me = req.user.id, score = new Map(), mine = followingOf(me); for (const f of mine) for (const x of followingOf(f)) if (x !== me && !mine.has(x)) score.set(x, (score.get(x) || 0) + 1); for (const x of followersOf(me)) if (!mine.has(x)) score.set(x, (score.get(x) || 0) + 5); return { users: seen(me, [...score].sort((a, b) => b[1] - a[1]).map(x => x[0])).slice(0, 20).map(u => soc.withFlags(me, u)) }; }));
-  // Everyone you're connected to: for the "only share with" list, mentions, and adding to groups.
+// People who follow you and are waiting for you to follow back. Nobody else is suggested: you find people by searching.
+  r.get("/people/suggested", h(req => { const me = req.user.id, mine = followingOf(me); return { users: seen(me, [...followersOf(me)].filter(x => !mine.has(x))).slice(0, 50).map(u => soc.withFlags(me, u)) }; }));
+  // People you follow who follow you back: for the "only share with" list, mentions, and adding to groups.
   r.get("/people/friends", h(req => ({ users: [...soc.friendIds(req.user.id)].map(soc.active).filter(Boolean).map(u => soc.withFlags(req.user.id, u)).sort((a, b) => a.name.localeCompare(b.name)) })));
   r.get("/people/:id", h(req => {
-    const me = req.user.id, u = visibleUser(me, req.params.id), f = soc.isFollowing(me, u.id), dm = rooms.findDm(me, u.id);
-    return { user: { ...soc.withFlags(me, u), bio: u.bio || "", isMe: u.id === me }, followers: followersOf(u.id).size, following: followingOf(u.id).size, score: u.id !== me && dm ? dm.score || 0 : 0, postsHidden: u.id !== me && !f, posts: [...S.posts.values()].filter(p => p.userId === u.id && soc.canViewItem(me, p)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100).map(p => soc.post(p, me)) };
+    const me = req.user.id, u = visibleUser(me, req.params.id), dm = rooms.findDm(me, u.id);
+    return { user: { ...soc.withFlags(me, u), bio: u.bio || "", isMe: u.id === me }, followers: followersOf(u.id).size, following: followingOf(u.id).size, score: u.id !== me && dm ? dm.score || 0 : 0, postsHidden: u.id !== me && !soc.connected(me, u.id), posts: [...S.posts.values()].filter(p => p.userId === u.id && soc.canViewItem(me, p)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100).map(p => soc.post(p, me)) };
   }));
   r.get("/connections", h(req => { const me = req.user.id, f = s => seen(me, s).map(u => soc.withFlags(me, u)); return { followers: f(followersOf(me)), following: f(followingOf(me)) }; }));
+  // Their chat opens or closes for writing, and the feed changes.
+  const pairChanged = (a, b) => { const x = rooms.findDm(a, b); if (x) tell(x); for (const u of [a, b]) io.to(`u:${u}`).emit("feed", { kind: "people" }); };
   r.post("/people/:id/follow", h(req => {
     const me = req.user.id, u = visibleUser(me, req.params.id); if (u.id === me) throw bad("That's you.");
-    if (!soc.isFollowing(me, u.id)) { put("follows", { id: `${me}>${u.id}`, a: me, b: u.id, createdAt: new Date().toISOString() }); const back = soc.isFollowing(u.id, me); notify.activity([u.id], { kind: "follow", title: back ? "Followed you back" : "New follower", body: back ? `${req.user.name} followed you back` : `${req.user.name} started following you`, tag: `follow-${me}`, actorId: me }); }
+    if (!soc.isFollowing(me, u.id)) { put("follows", { id: `${me}>${u.id}`, a: me, b: u.id, createdAt: new Date().toISOString() }); const back = soc.isFollowing(u.id, me); notify.activity([u.id], { kind: "follow", title: back ? "Followed you back" : "New follower", body: back ? `${req.user.name} followed you back` : `${req.user.name} started following you`, tag: `follow-${me}`, actorId: me }); pairChanged(me, u.id); }
     return { user: soc.withFlags(me, u) };
   }));
-  r.delete("/people/:id/follow", h(req => { remove("follows", `${req.user.id}>${req.params.id}`); const u = S.users.get(req.params.id); return { user: u ? soc.withFlags(req.user.id, u) : null }; }));
-  r.delete("/followers/:id", h(req => { remove("follows", `${req.params.id}>${req.user.id}`); }));
+  r.delete("/people/:id/follow", h(req => { remove("follows", `${req.user.id}>${req.params.id}`); pairChanged(req.user.id, req.params.id); const u = S.users.get(req.params.id); return { user: u ? soc.withFlags(req.user.id, u) : null }; }));
+  r.delete("/followers/:id", h(req => { remove("follows", `${req.params.id}>${req.user.id}`); pairChanged(req.user.id, req.params.id); }));
 
   // ---- Chats
   const myRoom = req => { const x = S.rooms.get(req.params.id); if (!rooms.member(x, req.user.id)) throw bad("Chat not found.", 404); return x; };
@@ -135,6 +137,8 @@ module.exports = function routes(io) {
 
   // ---- Posts and stories
   const MAX_VIDEO = 60;
+  // The app sends the same id when it tries again, so a shaky connection or a double tap never shares twice.
+  const shareId = v => (/^[\w-]{8,64}$/.test(String(v || "")) ? String(v) : null), sameShare = (all, me, v) => { const k = shareId(v); return k && [...all.values()].find(x => x.clientId === k && x.userId === me); };
   const isVideo = m => Boolean(m?.mime?.startsWith("video/"));
   const readMedia = b => { if (!b) return null; const m = cleanMedia(b); if (!m || !/^(image|video)\//.test(m.mime)) throw bad("Add a photo or a video."); if (isVideo(m) && m.duration > MAX_VIDEO + 1) throw bad(`Videos can be up to ${MAX_VIDEO} seconds.`); return m; };
   const readAudience = (me, raw) => { if (raw == null) return null; const f = soc.friendIds(me), ids = [...new Set((Array.isArray(raw) ? raw : []).map(String))].filter(i => f.has(i)).slice(0, 500); if (!ids.length) throw bad("Choose at least one person who can see this."); return ids; };
@@ -156,7 +160,8 @@ module.exports = function routes(io) {
   r.get("/posts/:id", h(req => ({ post: soc.post(seePost(req), req.user.id) })));
   r.post("/posts", json, h(req => {
     const b = req.body || {}, me = req.user, text = str(b.text, 2000), media = readMedia(b.media); if (!text && !media) throw bad("Write something or add a photo.");
-    const p = put("posts", { id: A.id("post_"), userId: me.id, userName: me.name, text, media, audience: readAudience(me.id, b.audience), music: readMusic(b.music), overlays: readOverlays(b.overlays), mentions: readMentions(me.id, b.mentions, text), likes: [], comments: [], createdAt: new Date().toISOString() });
+    const again = sameShare(S.posts, me.id, b.clientId); if (again) return { post: soc.post(again, me.id) };
+    const p = put("posts", { clientId: shareId(b.clientId), id: A.id("post_"), userId: me.id, userName: me.name, text, media, audience: readAudience(me.id, b.audience), music: readMusic(b.music), overlays: readOverlays(b.overlays), mentions: readMentions(me.id, b.mentions, text), likes: [], comments: [], createdAt: new Date().toISOString() });
     mention(me, p, false); for (const u of followersOf(me.id)) if (soc.canViewItem(u, p)) io.to(`u:${u}`).emit("feed", { kind: "post" });
     return { post: soc.post(p, me.id) };
   }));
@@ -172,7 +177,8 @@ module.exports = function routes(io) {
   r.get("/stories", h(req => ({ stories: [...S.stories.values()].filter(s => s.expiresAt > Date.now() && soc.canViewItem(req.user.id, s)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map(s => soc.story(s, req.user.id)) })));
   r.post("/stories", json, h(req => {
     const b = req.body || {}, me = req.user, text = str(b.text, 500), media = readMedia(b.media); if (!media) throw bad("Add a photo or a video.");
-    const s = put("stories", { id: A.id("story_"), userId: me.id, userName: me.name, text, media, audience: readAudience(me.id, b.audience), duration: isVideo(media) ? media.duration : num(b.duration, 3, 15, 6), music: readMusic(b.music), overlays: readOverlays(b.overlays), mentions: readMentions(me.id, b.mentions, text), viewers: [], createdAt: new Date().toISOString(), expiresAt: Date.now() + DAY });
+    const again = sameShare(S.stories, me.id, b.clientId); if (again) return { story: soc.story(again, me.id) };
+    const s = put("stories", { clientId: shareId(b.clientId), id: A.id("story_"), userId: me.id, userName: me.name, text, media, audience: readAudience(me.id, b.audience), duration: isVideo(media) ? media.duration : num(b.duration, 3, 15, 6), music: readMusic(b.music), overlays: readOverlays(b.overlays), mentions: readMentions(me.id, b.mentions, text), viewers: [], createdAt: new Date().toISOString(), expiresAt: Date.now() + DAY });
     mention(me, s, true); for (const u of followersOf(me.id)) if (soc.canViewItem(u, s)) io.to(`u:${u}`).emit("feed", { kind: "story" });
     return { story: soc.story(s, me.id) };
   }));
@@ -183,8 +189,8 @@ module.exports = function routes(io) {
 
   // ---- Music, activity, push
   const musicDown = () => bad("Music isn't available right now. Try again in a moment.", 502);
-  r.get("/music/search", h(async req => { try { return { tracks: await music.searchTracks(str(req.query.q, 100), 30) }; } catch (_) { throw musicDown(); } }));
-  r.get("/music/browse", h(async req => { try { const g = str(req.query.genre, 40); return { genres: music.GENRES, tracks: g ? await music.trendingTracks({ genre: g, limit: 30 }) : await music.suggestTracks({ posts: [...S.posts.values()], stories: [...S.stories.values()] }, req.user.id, followingOf(req.user.id), 30) }; } catch (_) { throw musicDown(); } }));
+  r.get("/music/search", h(async req => { try { return { tracks: await music.searchTracks(str(req.query.q, 100), 120) }; } catch (_) { throw musicDown(); } }));
+  r.get("/music/browse", h(async req => { try { const g = str(req.query.genre, 40); return { genres: music.GENRES, tracks: g ? await music.trendingTracks({ genre: g, limit: 120 }) : await music.suggestTracks({ posts: [...S.posts.values()], stories: [...S.stories.values()] }, req.user.id, followingOf(req.user.id), 120) }; } catch (_) { throw musicDown(); } }));
   const noteView = n => { const a = n.actorId && S.users.get(n.actorId); return { ...n, actor: a ? soc.person(a) : null }; };
   r.get("/activity", h(req => { const l = notesOf(req.user.id).filter(n => n.kind !== "message").sort((a, b) => b.createdAt.localeCompare(a.createdAt)); return { items: l.slice(0, 100).map(noteView), unread: l.filter(n => !n.read).length }; }));
   r.post("/activity/read", h(req => { for (const n of notesOf(req.user.id)) if (!n.read) { n.read = true; touch("notifications", n); } }));

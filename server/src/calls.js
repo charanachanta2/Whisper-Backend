@@ -3,7 +3,7 @@
 const crypto = require("crypto");
 const config = require("./config");
 const { S } = require("./state");
-const { person } = require("./social");
+const { person, connected } = require("./social");
 const { id } = require("./auth");
 const rooms = require("./rooms");
 const notify = require("./notify");
@@ -50,6 +50,7 @@ function attach(io, socket) {
   // Starts a call, or joins the one already going.
   on("call:join", async ({ roomId, peerId, video, start }) => {
     const room = S.rooms.get(roomId); if (!rooms.member(room, me)) fail("You're not in this chat.");
+    if (room.direct && !connected(me, rooms.otherIn(room, me))) fail("You can call once you both follow each other.");
     if (!/^[\w-]{8,64}$/.test(String(peerId))) fail("Invalid call.");
     let c = calls.get(roomId);
     if (!c) {

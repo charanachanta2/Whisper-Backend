@@ -1,14 +1,35 @@
-// Music catalogue, tried in order: Jamendo (full-length, needs JAMENDO_CLIENT_ID; no secret needed),
-// then Apple's iTunes 30-second previews so the picker is never empty.
+// Music catalogue: Apple's 30-second previews, plus Jamendo's full-length free songs if JAMENDO_CLIENT_ID is set.
 // Only metadata + the stream URL are stored on posts/stories; audio is streamed from Jamendo.
-const GENRES = ["Electronic", "Hip-Hop/Rap", "Pop", "Alternative", "Rock", "R&B/Soul", "Lo-Fi", "Ambient", "Dance & EDM", "Acoustic"];
+const GENRES = ["Telugu", "Hindi", "Tamil", "Malayalam", "Kannada", "Punjabi", "English", "Pop", "Hip-Hop/Rap", "R&B/Soul", "Rock", "Electronic", "Lo-Fi", "Devotional", "K-Pop", "Ambient", "Acoustic"];
 
 const cache = new Map(); // key -> { at, value }
+// Serves from memory, and keeps serving the last good answer if the music service is down or says "too many".
 function cached(key, ttlMs, loader) {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < ttlMs) return Promise.resolve(hit.value);
-  return loader().then(value => { cache.set(key, { at: Date.now(), value }); if (cache.size > 300) cache.delete(cache.keys().next().value); return value; });
+  return loader().then(value => { if (!value.length && hit) return hit.value; cache.delete(key); cache.set(key, { at: Date.now(), value }); if (cache.size > 400) cache.delete(cache.keys().next().value); return value; }, e => { if (hit) return hit.value; throw e; });
 }
+
+// --- Apple: 30-second previews of nearly every released song. India's store first, then the US store for what India doesn't have.
+const COUNTRY = process.env.MUSIC_COUNTRY || "in", HOUR = 3600e3;
+async function apple(url) { const r = await fetch("https://itunes.apple.com" + url, { signal: AbortSignal.timeout(9000) }); if (!r.ok) throw new Error(`iTunes ${r.status}`); return r.json(); }
+const itunesSearch = async (term, limit, country = COUNTRY) => ((await apple(`/search?media=music&entity=song&limit=${limit}&country=${country}&term=${encodeURIComponent(term)}`)).results || []).map(fromItunes).filter(Boolean);
+// The same song is often on several albums: keep the first.
+function unique(lists, limit) { const ids = new Set(), names = new Set(), out = []; for (const t of lists.flat()) { const n = `${t.title}|${t.artist}`.toLowerCase().replace(/[([].*?[)\]]/g, "").replace(/[^\p{L}\p{N}|]/gu, ""); if (ids.has(t.trackId) || names.has(n)) continue; ids.add(t.trackId); names.add(n); out.push(t); } return out.slice(0, limit); }
+// Several lists mixed evenly, so the first one doesn't take the whole screen.
+const mix = lists => { const out = []; for (let i = 0; lists.some(l => i < l.length); i++) for (const l of lists) if (i < l.length) out.push(l[i]); return out; };
+async function several(jobs) { const r = await Promise.allSettled(jobs), ok = r.filter(x => x.status === "fulfilled").map(x => x.value); if (!ok.length) throw r[0].reason; return ok; }
+// The songs people are buying and playing most in India today.
+async function topSongs() {
+  const entries = (await apple(`/${COUNTRY}/rss/topsongs/limit=100/json`)).feed?.entry || [];
+  return [].concat(entries).map(e => { const a = [].concat(e.link || []).find(l => l.attributes?.["im:assetType"] === "preview"), art = [].concat(e["im:image"] || []).at(-1)?.label; return a && { trackId: String(e.id?.attributes?.["im:id"] || a.attributes.href), source: "itunes", title: e["im:name"]?.label || "Unknown song", artist: e["im:artist"]?.label || "", artworkUrl: art ? art.replace(/\/\d+x\d+bb/, "/300x300bb") : null, previewUrl: a.attributes.href, durationSec: 30, genre: e.category?.attributes?.label || null }; }).filter(Boolean);
+}
+const ASK = {
+  Telugu: ["telugu hits", "Thaman S telugu", "Devi Sri Prasad", "Anirudh telugu", "Sid Sriram telugu"], Hindi: ["bollywood hits", "Arijit Singh", "Pritam", "Shreya Ghoshal hindi"], Tamil: ["tamil hits", "Anirudh Ravichander", "A.R. Rahman tamil", "Yuvan Shankar Raja"],
+  Malayalam: ["malayalam hits", "Sushin Shyam", "Vineeth Sreenivasan"], Kannada: ["kannada hits", "Arjun Janya", "Ravi Basrur kannada"], Punjabi: ["punjabi hits", "Diljit Dosanjh", "AP Dhillon", "Karan Aujla"], English: ["top hits english", "Taylor Swift", "The Weeknd", "Ed Sheeran", "Bruno Mars"],
+  Pop: ["pop hits", "Dua Lipa", "Justin Bieber"], "Hip-Hop/Rap": ["hip hop hits", "Drake", "Kendrick Lamar", "DIVINE rap"], "R&B/Soul": ["r&b hits", "SZA", "Frank Ocean"], Rock: ["rock hits", "Coldplay", "Imagine Dragons", "Linkin Park"], Electronic: ["electronic dance hits", "Martin Garrix", "Alan Walker"],
+  "Lo-Fi": ["lofi beats", "lofi hindi", "lofi chill"], Devotional: ["devotional telugu", "bhakti songs", "hanuman chalisa"], "K-Pop": ["BTS", "BLACKPINK", "NewJeans", "Stray Kids"], Ambient: ["ambient relaxing", "piano calm"], Acoustic: ["acoustic covers", "unplugged hindi"],
+};
 
 function fromItunes(t) {
   if (!t || !t.previewUrl) return null;
@@ -42,34 +63,24 @@ function fromJamendo(t) {
   };
 }
 
-async function searchTracks(q, limit = 25) {
+async function searchTracks(q, limit = 120) {
   q = String(q || "").trim().slice(0, 100);
   if (!q) return [];
-  return cached(`s:${q.toLowerCase()}:${limit}`, 5 * 60 * 1000, async () => {
-    try { const list = await jamendo({ namesearch: q, limit, order: "popularity_total" }); if (list.length) return list; } catch (e) { if (JAMENDO_ID) console.error("[music] jamendo search failed:", e.message); }
-    const r = await fetch(`https://itunes.apple.com/search?media=music&entity=song&limit=${limit}&term=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(8000) });
-    if (!r.ok) throw new Error(`iTunes ${r.status}`);
-    return ((await r.json()).results || []).map(fromItunes).filter(Boolean);
-  });
+  return cached(`s:${q.toLowerCase()}:${limit}`, 6 * HOUR, async () => unique(await several([itunesSearch(q, 120), itunesSearch(q, 60, "us"), ...(JAMENDO_ID ? [jamendo({ namesearch: q, limit: 30, order: "popularity_total" })] : [])]), limit));
 }
 
-// What's popular right now. Cached for 10 minutes, so the list keeps moving with Jamendo's weekly charts.
-async function trendingTracks({ genre, time = "week", limit = 25 } = {}) {
-  return cached(`t:${genre || ""}:${time}:${limit}`, 10 * 60 * 1000, async () => {
-    try {
-      const jp = { limit, order: "popularity_week" }; if (genre) jp.tags = JAM_TAGS[genre] || String(genre).toLowerCase().replace(/[^a-z0-9]/g, "");
-      const list = await jamendo(jp); if (list.length) return list;
-    } catch (e) { if (JAMENDO_ID) console.error("[music] jamendo trending failed:", e.message); }
-    // Last resort so the picker is never empty: Apple's top-song search (30s previews).
-    const r = await fetch(`https://itunes.apple.com/search?media=music&entity=song&limit=${limit}&term=${encodeURIComponent(genre || "top hits")}`, { signal: AbortSignal.timeout(8000) });
-    if (!r.ok) throw new Error(`iTunes ${r.status}`);
-    return ((await r.json()).results || []).map(fromItunes).filter(Boolean);
+// One chip in the picker, or today's most played.
+async function trendingTracks({ genre, limit = 120 } = {}) {
+  return cached(`t:${genre || ""}:${limit}`, 12 * HOUR, async () => {
+    if (!genre) { const top = await topSongs().catch(e => { console.error("[music] chart:", e.message); return []; }); return top.length ? unique([top], limit) : unique([mix(await several(["telugu hits", "bollywood hits", "top hits english"].map(t => itunesSearch(t, 40))))], limit); }
+    const jobs = (ASK[genre] || [genre]).map(t => itunesSearch(t, 40)); if (JAMENDO_ID && JAM_TAGS[genre]) jobs.push(jamendo({ limit: 40, order: "popularity_week", tags: JAM_TAGS[genre] }));
+    return unique([mix(await several(jobs))], limit);
   });
 }
 
 // Songs for a person: what the people they follow have been using, plus more of the genres/artists
 // they pick themselves, topped up with what is trending now. Anything they already used is left out.
-async function suggestTracks(db, userId, followingSet, limit = 30) {
+async function suggestTracks(db, userId, followingSet, limit = 120) {
   const recent = [...(db.posts || []), ...(db.stories || [])].filter(i => i.music && i.music.trackId);
   const mine = recent.filter(i => i.userId === userId).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 12);
   const used = new Set(mine.map(i => i.music.trackId));
@@ -84,9 +95,9 @@ async function suggestTracks(db, userId, followingSet, limit = 30) {
   const tally = (key) => { const m = new Map(); for (const i of mine) { const v = i.music[key]; if (v) m.set(v, (m.get(v) || 0) + 1); } return [...m.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]); };
   const genres = tally("genre").slice(0, 2), artists = tally("artist").slice(0, 2);
   const jobs = [
-    ...genres.map(g => trendingTracks({ genre: g, limit: 15 }).then(l => l.map(t => ({ ...t, reason: `Because you like ${g}` })))),
-    ...artists.map(a => searchTracks(a, 10).then(l => l.map(t => ({ ...t, reason: `More like ${a}` })))),
-    trendingTracks({ limit: 25 }).then(l => l.map(t => ({ ...t, reason: "Trending now" }))),
+    ...genres.map(g => trendingTracks({ genre: g }).then(l => l.slice(0, 25).map(t => ({ ...t, reason: `Because you like ${g}` })))),
+    ...artists.map(a => searchTracks(a).then(l => l.slice(0, 15).map(t => ({ ...t, reason: `More like ${a}` })))),
+    trendingTracks().then(l => l.map(t => ({ ...t, reason: "Trending now" }))),
   ];
   const settled = await Promise.allSettled(jobs);
   fromFriends.forEach(add);
