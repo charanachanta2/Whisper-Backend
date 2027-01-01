@@ -22,7 +22,7 @@ SUB=$(one oci network subnet list -c "$C" --vcn-id "$VCN" --display-name hush-pu
 [ -n "$SUB" ] || SUB=$(oci network subnet create -c "$C" --vcn-id "$VCN" --display-name hush-public --dns-label pub --cidr-block 10.0.0.0/24 --wait-for-state AVAILABLE --query data.id --raw-output)
 
 echo "3/4 Login key (stays in this Cloud Shell)"
-mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"; [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N "" -C hush -f "$KEY"
+mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"; [ -f "$KEY" ] || ssh-keygen -q -t rsa -b 4096 -N "" -C hush -f "$KEY"
 
 echo "4/4 Server: Ubuntu 24.04, 2 OCPUs, 12 GB, 50 GB disk"
 ID=""; for s in RUNNING PROVISIONING STARTING; do [ -n "$ID" ] || ID=$(one oci compute instance list -c "$C" --display-name hush --lifecycle-state $s --query 'data[0].id'); done
